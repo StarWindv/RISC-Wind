@@ -2,7 +2,10 @@
 #define OPCODE_H
 
 
-enum ALUVersion {  // 4-bit
+/*
+ * 代表操作族
+ * */
+enum OpClass {  // 4-bit
     /**
      * 普通操作, 按理说没有这个也可以
      * 但是加上后明显会让判断归属更加简单
@@ -44,6 +47,18 @@ enum ALU_S {
       LGR_S  = 0b0011,
      LSFT_S  = 0b0100,
     LRSFT_S  = 0b0101
+};
+
+
+enum TRAP {
+    DISK = 0b0000;
+};
+
+
+enum DiskOp {
+    SELECT_D  = 0b0000,
+      READ_D  = 0b0001,
+     WRITE_D  = 0b0010,
 };
 
 

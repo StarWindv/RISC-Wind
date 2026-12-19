@@ -17,7 +17,7 @@ enum Register_S {  // Scalar Register
     TPR = 0x0B,
     BPR = 0x0C,
     LR  = 0x0D,
-    PCR = 0x0E,
+    NIP = 0x0E,
     FPR = 0x0F,
     MR  = 0x00,
 };
