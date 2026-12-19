@@ -265,9 +265,12 @@ Inst 位宽 : 64-bit
 SIMD      : [PLANING]
 SWAR      : [UNPLANED]
 不考虑有符号数. CPU 本身就不该认识什么叫"有符号", "无符号",
-    它必须只能认识"操作", "内存" 和 "寄存器" (以及立即数)
+    它必须只能认识"操作", "内存" 和 "寄存器" (以及立即数),
+    CPU 是愚蠢的, 这种有无符号的定义应该由上层软件决定
 实模式/保护模式: [UNPLANED]
-BooterLoader: 负责初始化内存, 加载 BootLoader 和配置信息
-配置信息: 包含CPU总内存量, 重置向量指向地址, BootLoader 所处真机物理地址
-BootLoader: 最大 4kb, 负责初始化时钟/块设备, 加载后续镜像, 并调整 NIP
+
+[UNSTABLE] 以下为 不确定/不稳定 的设计思路:
+ - BooterLoader: 负责初始化内存, 加载 BootLoader 和配置信息
+ - 配置信息: 包含CPU总内存量, 重置向量指向地址, BootLoader 所处真机物理地址
+ - BootLoader: 最大 4kb, 负责初始化时钟/块设备, 加载后续镜像, 并调整 NIP
 
