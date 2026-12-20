@@ -1,50 +1,50 @@
-# RISC-Wind：64 位 CPU 模拟器与工具链
+# RISC-Wind: 64 位 CPU 模拟器与工具链
 
-RISC-Wind 是一套完整的自定义 64 位指令集（ISA）实验平台，包含：
+RISC-Wind 是一套完整的自定义 64 位指令集（ISA）实验平台, 包含: 
 
-- 逐指令执行的 CPU 模拟器与 MMU、特权级、异常/中断机制；
-- 自定义汇编语言 **WindAssembly** 的汇编器 `windasm`；
-- 可重定位目标格式 `RWINDOBJ` 与链接器 `windld`；
-- 由 WindAssembly 编写的 BootLoader 和 `RWINDIMG` 镜像格式；
-- 终端、时钟、MMU 配置、中断控制器等 MMIO 设备；
-- 基于文件模拟的块设备 SSD，以及异步磁盘命令；
-- C 语言工具链：LLVM 18 out-of-tree 后端 `windllc-llvm`（推荐），以及旧的栈机式后端 `windllc`。
+- 逐指令执行的 CPU 模拟器与 MMU、特权级、异常/中断机制; 
+- 自定义汇编语言 **WindAssembly** 的汇编器 `windasm`; 
+- 可重定位目标格式 `RWINDOBJ` 与链接器 `windld`; 
+- 由 WindAssembly 编写的 BootLoader 和 `RWINDIMG` 镜像格式; 
+- 终端、时钟、MMU 配置、中断控制器等 MMIO 设备; 
+- 基于文件模拟的块设备 SSD, 以及异步磁盘命令; 
+- C 语言工具链: LLVM 18 out-of-tree 后端 `windllc-llvm`（推荐）, 以及旧的栈机式后端 `windllc`. 
 
-ISA、指令编码与系统机制的精确定义见 [`arch-guide.md`](arch-guide.md)；本文档侧重整体介绍、构建方法和程序开发流程。
+ISA、指令编码与系统机制的精确定义见 [`arch-guide.md`](arch-guide.md); 本文档侧重整体介绍、构建方法和程序开发流程. 
 
 ## 特性概览
 
-- **64 位、8 字节定长指令**：所有寄存器为 64-bit，取指按 8 字节推进。
-- **16 个通用/具名寄存器**：没有硬连线零寄存器，ALU 不隐式修改标志位。
-- **Load/Store 架构**：运算只在寄存器间进行，访存由专用指令完成。
-- **64 位小端序内存**：数据访存以 8 字节对齐访问，MMIO 同样通过 64-bit 访问。
-- **Supervisor / User 两级特权**：支持 CSR、异常向量表、`ERET`、定时器/磁盘/软件中断。
-- **MMIO 外设**：终端、时钟、MMU 配置设备、中断控制器。
-- **完整工具链**：汇编 → 可重定位目标 → 链接 → 镜像 → BootLoader/模拟器。
-- **C 语言支持**：LLVM 18 后端将优化后的 LLVM IR 生成 WindAssembly，支持标量整数/指针、控制流、函数调用、递归、结构体/数组和全局数据。
+- **64 位、8 字节定长指令**: 所有寄存器为 64-bit, 取指按 8 字节推进. 
+- **16 个通用/具名寄存器**: 没有硬连线零寄存器, ALU 不隐式修改标志位. 
+- **Load/Store 架构**: 运算只在寄存器间进行, 访存由专用指令完成. 
+- **64 位小端序内存**: 数据访存以 8 字节对齐访问, MMIO 同样通过 64-bit 访问. 
+- **Supervisor / User 两级特权**: 支持 CSR、异常向量表、`ERET`、定时器/磁盘/软件中断. 
+- **MMIO 外设**: 终端、时钟、MMU 配置设备、中断控制器. 
+- **完整工具链**: 汇编 → 可重定位目标 → 链接 → 镜像 → BootLoader/模拟器. 
+- **C 语言支持**: LLVM 18 后端将优化后的 LLVM IR 生成 WindAssembly, 支持标量整数/指针、控制流、函数调用、递归、结构体/数组和全局数据. 
 
 ## 仓库结构
 
-| 路径 | 内容 |
-|---|---|
-| `CPU/` | CPU 核心、寄存器与译码、MMU、BooterLoader、模拟器入口 |
-| `Devices/` | MMIO 总线、终端设备、时钟设备、中断控制器 |
-| `SSD/` | 文件模拟的 SSD 块设备与异步队列 |
-| `Assembler/` | WindAssembly 汇编器、镜像与可重定位目标输出 |
-| `Linker/` | `windld` 链接器与 linker script 解析器 |
-| `Image/` | `RWINDIMG` 镜像与 `RWINDOBJ` 目标文件格式定义 |
-| `BootLoader/` | 汇编版 BootLoader 及其端到端测试 |
-| `Lib/` | 常用汇编宏库 `wind_macros.asm` 与终端 I/O 库 `wind_io.asm` |
-| `Examples/` | 手写汇编与 C 语言示例（`fib30.asm`、`fib30.c`、`io_demo.c`） |
-| `Compiler/` | C ABI 文档与旧栈机式后端 `windllc` |
-| `Compiler/llvm/` | LLVM 18 out-of-tree 目标后端 `windllc-llvm` |
-| `arch-guide.md` | 权威架构与指令集文档 |
+| 路径             | 内容                                                         |
+|------------------|--------------------------------------------------------------|
+| `CPU/`           | CPU 核心、寄存器与译码、MMU、BooterLoader、模拟器入口        |
+| `Devices/`       | MMIO 总线、终端设备、时钟设备、中断控制器                    |
+| `SSD/`           | 文件模拟的 SSD 块设备与异步队列                              |
+| `Assembler/`     | WindAssembly 汇编器、镜像与可重定位目标输出                  |
+| `Linker/`        | `windld` 链接器与 linker script 解析器                       |
+| `Image/`         | `RWINDIMG` 镜像与 `RWINDOBJ` 目标文件格式定义                |
+| `BootLoader/`    | 汇编版 BootLoader 及其端到端测试                             |
+| `Lib/`           | 常用汇编宏库 `wind_macros.asm` 与终端 I/O 库 `wind_io.asm`   |
+| `Examples/`      | 手写汇编与 C 语言示例（`fib30.asm`、`fib30.c`、`io_demo.c`） |
+| `Compiler/`      | C ABI 文档与旧栈机式后端 `windllc`                           |
+| `Compiler/llvm/` | LLVM 18 out-of-tree 目标后端 `windllc-llvm`                  |
+| `arch-guide.md`  | 权威架构与指令集文档                                         |
 
 ## 构建与测试
 
 ### 构建模拟器与汇编/链接工具链
 
-需要 CMake 3.20+、Clang 或 GCC；Windows 上可使用 MinGW Makefiles。确保 `clang` 和 `mingw32-make` 在 `PATH` 中：
+需要 CMake 4.4+、Clang 或 GCC; Windows 上可使用 MinGW Makefiles. 确保 `clang` 和 `mingw32-make` 在 `PATH` 中: 
 
 ```powershell
 cmake -S . -B build -G "MinGW Makefiles"
@@ -52,17 +52,17 @@ cmake --build build -j 4
 ctest --test-dir build --output-on-failure
 ```
 
-若工具不在 `PATH` 中，可通过 `-DCMAKE_C_COMPILER=<clang>`、`-DCMAKE_MAKE_PROGRAM=<make>` 指定。
+若工具不在 `PATH` 中, 可通过 `-DCMAKE_C_COMPILER=<clang>`、`-DCMAKE_MAKE_PROGRAM=<make>` 指定. 
 
-`CMakeLists.txt` 会从 `PATH` 或环境变量 `LLVM_HOME` / `LLVM_ROOT` 查找 LLVM 18，也可传入
-`-DLLVM_ROOT=<llvm-install-prefix>`。可选变量包括：
+`CMakeLists.txt` 会从 `PATH` 或环境变量 `LLVM_HOME` / `LLVM_ROOT` 查找 LLVM 18, 也可传入
+`-DLLVM_ROOT=<llvm-install-prefix>`. 可选变量包括: 
 
-- `LLVM_RESOURCE_DIR`：clang 的 `-resource-dir`；
-- `LLVM_C_INCLUDE_DIR` / `LLVM_C_LIBRARY` / `LLVM_C_DLL`：旧 `windllc` 使用的 LLVM 18 C API；
-- `WIND_CLANG`：编译器集成测试使用的 clang；
-- `WIND_LLVM_WINDLLC`：新 LLVM 后端可执行文件路径，默认指向 `Compiler/llvm/build/windllc-llvm.exe`。
+- `LLVM_RESOURCE_DIR`: clang 的 `-resource-dir`; 
+- `LLVM_C_INCLUDE_DIR` / `LLVM_C_LIBRARY` / `LLVM_C_DLL`: 旧 `windllc` 使用的 LLVM 18 C API; 
+- `WIND_CLANG`: 编译器集成测试使用的 clang; 
+- `WIND_LLVM_WINDLLC`: 新 LLVM 后端可执行文件路径, 默认指向 `Compiler/llvm/build/windllc-llvm.exe`. 
 
-构建产物位于 `build/`，主要包括：
+构建产物位于 `build/`, 主要包括: 
 
 ```text
 build\windasm.exe          WindAssembly 汇编器
@@ -73,7 +73,7 @@ build\windllc.exe          旧版栈机式 C 后端（找到 LLVM C API 时构�
 
 ### 构建 LLVM 18 后端
 
-新后端位于 `Compiler/llvm/`，使用独立的 CMake 工程构建。需要本机安装 LLVM 18 开发库、`clang-cl`、`lld-link`、`llvm-tblgen`、Ninja，以及 MSVC 头文件和 Windows SDK：
+新后端位于 `Compiler/llvm/`, 使用独立的 CMake 工程构建. 需要本机安装 LLVM 18 开发库、`clang-cl`、`lld-link`、`llvm-tblgen`、Ninja, 以及 MSVC 头文件和 Windows SDK: 
 
 ```powershell
 cmake -S Compiler/llvm -B Compiler/llvm/build -G Ninja `
@@ -86,11 +86,11 @@ cmake -S Compiler/llvm -B Compiler/llvm/build -G Ninja `
 ninja -C Compiler/llvm/build
 ```
 
-生成 `Compiler/llvm/build/windllc-llvm.exe`。详细说明见 [`Compiler/llvm/README.md`](Compiler/llvm/README.md)。
+生成 `Compiler/llvm/build/windllc-llvm.exe`. 详细说明见 [`Compiler/llvm/README.md`](Compiler/llvm/README.md). 
 
 ## 第一个 WindAssembly 程序
 
-WindAssembly 的基本书写形式是 `助记符 参数组 接收者`，例如 `SADD 1, NR1 NR2` 表示把 `1 + NR1` 写入 `NR2`。下面是一个通过终端 MMIO 输出 `HI` 的完整程序：
+WindAssembly 的基本书写形式是 `助记符 参数组 接收者`, 例如 `SADD 1, NR1 NR2` 表示把 `1 + NR1` 写入 `NR2`. 下面是一个通过终端 MMIO 输出 `HI` 的完整程序: 
 
 ```asm
 @[set_locate(target=0x8000)]
@@ -107,35 +107,35 @@ _start:
     HALT
 ```
 
-汇编为镜像文件：
+汇编为镜像文件: 
 
 ```powershell
 build\windasm.exe hello.asm -o .temp\hello.img -e _start
 ```
 
-`-e _start` 指定镜像入口地址；如果省略，默认入口是第一个可执行段起始地址。
-`@[set_locate(target=...)]` 指定当前段在物理内存中的位置；一个程序可以包含多个代码/数据段。
+`-e _start` 指定镜像入口地址; 如果省略, 默认入口是第一个可执行段起始地址. 
+`@[set_locate(target=...)]` 指定当前段在物理内存中的位置; 一个程序可以包含多个代码/数据段. 
 
-更完整的 WindAssembly 语法（段权限、数据定义、宏、`LET` 变量、`ADDR`、可重定位目标与链接）见 [`Assembler/pseudo_inst.md`](Assembler/pseudo_inst.md)。
+更完整的 WindAssembly 语法（段权限、数据定义、宏、`LET` 变量、`ADDR`、可重定位目标与链接）见 [`Assembler/pseudo_inst.md`](Assembler/pseudo_inst.md). 
 
-如果需要输出字符串、十六进制或十进制数字，可以直接使用随附的 [`Lib/wind_io.asm`](Lib/wind_io.asm)，
-不必手写终端 MMIO 细节，见 [`Lib/wind_io.md`](Lib/wind_io.md)。
+如果需要输出字符串、十六进制或十进制数字, 可以直接使用随附的 [`Lib/wind_io.asm`](Lib/wind_io.asm), 
+不必手写终端 MMIO 细节, 见 [`Lib/wind_io.md`](Lib/wind_io.md). 
 
 ## 在完整模拟器上运行程序
 
-完整模拟器流程为：
+完整模拟器流程为: 
 
 ```text
 emulator.exe <config.bin> [--disk <ssd.img>] [--max-steps <n>]
-  -> BooterLoader 读取 config.bin，装载 BootLoader 到 reset_vector
-  -> BootLoader 初始化栈、时钟和终端，输出 "BOOT"
+  -> BooterLoader 读取 config.bin, 装载 BootLoader 到 reset_vector
+  -> BootLoader 初始化栈、时钟和终端, 输出 "BOOT"
   -> BootLoader 从 SSD 逻辑块 0 读取下一阶段 RWINDIMG
-  -> 按段表装载、清零 BSS、登记 MMU 权限，并跳转到镜像入口
+  -> 按段表装载、清零 BSS、登记 MMU 权限, 并跳转到镜像入口
 ```
 
-BootLoader 跳转到镜像入口时不会修改 `STATUS`，因此下一阶段程序默认仍在 **Supervisor 态**
-（通常作为内核/加载器运行）。`@[code(user=true)]` 等镜像 `USER` 标志只设置 MMU 权限，不会改变
-CPU 当前特权级；如果要运行 User 态程序，由内核设置 `EPC`、`STATUS.PMODE=0` 后执行 `ERET` 切换。
+BootLoader 跳转到镜像入口时不会修改 `STATUS`, 因此下一阶段程序默认仍在 **Supervisor 态**
+（通常作为内核/加载器运行）. `@[code(user=true)]` 等镜像 `USER` 标志只设置 MMU 权限, 不会改变
+CPU 当前特权级; 如果要运行 User 态程序, 由内核设置 `EPC`、`STATUS.PMODE=0` 后执行 `ERET` 切换. 
 
 ### 1. 生成 BootLoader 镜像
 
@@ -145,10 +145,10 @@ build\windasm.exe BootLoader\bootloader.asm -o .temp\bootloader.img -e start
 
 ### 2. 准备配置文件和 SSD 镜像
 
-`config.bin` 固定 2048 字节，记录内存大小、复位向量、BootLoader 装载地址和路径。
-SSD 镜像的第 0 个 4 KiB 块是元数据块，数据区从文件偏移 4096 开始；用户程序镜像从 SSD
-逻辑块 0（对应数据区起始位置）开始存放。下面这个 Python 脚本可以把任意 `RWINDIMG`
-打包成模拟器所需文件：
+`config.bin` 固定 2048 字节, 记录内存大小、复位向量、BootLoader 装载地址和路径. 
+SSD 镜像的第 0 个 4 KiB 块是元数据块, 数据区从文件偏移 4096 开始; 用户程序镜像从 SSD
+逻辑块 0（对应数据区起始位置）开始存放. 下面这个 Python 脚本可以把任意 `RWINDIMG`
+打包成模拟器所需文件: 
 
 ```python
 # make_run_image.py <app.img> <bootloader.img> <out-dir>
@@ -185,63 +185,63 @@ python make_run_image.py .temp\hello.img .temp\bootloader.img .temp\run
 build\emulator.exe .temp\run\config.bin --disk .temp\run\ssd.img --max-steps 100000
 ```
 
-预期输出：
+预期输出: 
 
 ```text
 BOOT
 HI
 ```
 
-模拟器正常停机时退出码为 0，CPU 发生 fault 时退出码为 2。`--max-steps` 可用于防止死循环。
-`BootLoader` 会先输出 `BOOT` 横幅，因此后续输出会紧跟在它之后。
+模拟器正常停机时退出码为 0, CPU 发生 fault 时退出码为 2. `--max-steps` 可用于防止死循环. 
+`BootLoader` 会先输出 `BOOT` 横幅, 因此后续输出会紧跟在它之后. 
 
 ## CPU 与指令集速览
 
 ### 寄存器
 
-共 16 个 64-bit 寄存器，编号 `0x0..0xF`：
+共 16 个 64-bit 寄存器, 编号 `0x0..0xF`: 
 
-| 编号 | 名称 | 含义 |
-|---:|---|---|
-| `0x0` | `MR` | Misc Register，普通具名寄存器；复位为 0，但不是恒零寄存器 |
-| `0x1..0xA` | `NR1`..`NRA` | 10 个通用寄存器；`NRA` 即 NR10 |
-| `0xB` | `TPR` | 栈顶指针（Stack Top），栈向低地址增长 |
-| `0xC` | `BPR` | 栈底指针（Stack Bottom） |
-| `0xD` | `LR` | 链接寄存器（返回地址） |
-| `0xE` | `NIP` | 下一条指令指针（PC）；读取时得到当前指令地址 + 8 |
-| `0xF` | `FPR` | 帧指针（Frame Pointer） |
+|       编号 | 名称         | 含义                                                      |
+|-----------:|--------------|-----------------------------------------------------------|
+|      `0x0` | `MR`         | Misc Register, 普通具名寄存器; 复位为 0, 但不是恒零寄存器 |
+| `0x1..0xA` | `NR1`..`NRA` | 10 个通用寄存器; `NRA` 即 NR10                            |
+|      `0xB` | `TPR`        | 栈顶指针（Stack Top）, 栈向低地址增长                     |
+|      `0xC` | `BPR`        | 栈底指针（Stack Bottom）                                  |
+|      `0xD` | `LR`         | 链接寄存器（返回地址）                                    |
+|      `0xE` | `NIP`        | 下一条指令指针（PC）; 读取时得到当前指令地址 + 8          |
+|      `0xF` | `FPR`        | 帧指针（Frame Pointer）                                   |
 
-C ABI 对寄存器的分工见 [`Compiler/abi.md`](Compiler/abi.md)。手工汇编可以自由使用寄存器，
-但与 C 代码交互或调用 `windllc-llvm` 生成的函数时应遵守 ABI。
+C ABI 对寄存器的分工见 [`Compiler/abi.md`](Compiler/abi.md). 手工汇编可以自由使用寄存器, 
+但与 C 代码交互或调用 `windllc-llvm` 生成的函数时应遵守 ABI. 
 
 ### 指令集分类
 
-指令全部为 64-bit 定长，内存为小端序。核心助记符如下：
+指令全部为 64-bit 定长, 内存为小端序. 核心助记符如下: 
 
-| 类别 | 指令 | 说明 |
-|---|---|---|
-| 访存/传送 | `LOAD`、`ALOAD`、`STR`、`STRA`、`STRAI`、`ASTR`、`COPY` | `LOAD` 读内存；`ALOAD` 间接读；`STR` 写内存；`STRA`/`ASTR` 通过寄存器地址读写；`COPY` 寄存器复制 |
-| 标量 ALU | `SADD`、`SSUB`、`NANDT`、`LGR`、`LSFT`、`LRSFT` | 64-bit 加法、减法、与非、无符号大于比较、左移、逻辑右移 |
-| 跳转 | `JMP`、`JZ`、`JNZ` | 无条件跳转、寄存器为零/非零时跳转；目标可为标签或寄存器 |
-| 系统/设备 | `HALT`、`TRAP DISK`、`TRAP SOFT`、`CSR GET/SET/XCHG`、`ERET` | 停机、磁盘命令、软件陷阱、CSR 访问、异常返回 |
+| 类别      | 指令                                                         | 说明                                                                                             |
+|-----------|--------------------------------------------------------------|--------------------------------------------------------------------------------------------------|
+| 访存/传送 | `LOAD`、`ALOAD`、`STR`、`STRA`、`STRAI`、`ASTR`、`COPY`      | `LOAD` 读内存; `ALOAD` 间接读; `STR` 写内存; `STRA`/`ASTR` 通过寄存器地址读写; `COPY` 寄存器复制 |
+| 标量 ALU  | `SADD`、`SSUB`、`NANDT`、`LGR`、`LSFT`、`LRSFT`              | 64-bit 加法、减法、与非、无符号大于比较、左移、逻辑右移                                          |
+| 跳转      | `JMP`、`JZ`、`JNZ`                                           | 无条件跳转、寄存器为零/非零时跳转; 目标可为标签或寄存器                                          |
+| 系统/设备 | `HALT`、`TRAP DISK`、`TRAP SOFT`、`CSR GET/SET/XCHG`、`ERET` | 停机、磁盘命令、软件陷阱、CSR 访问、异常返回                                                     |
 
-语法与编码要点：
+语法与编码要点: 
 
-- 标量 ALU 的两个源按 `s1, s2` 顺序排列，结果写入接收者：`SADD s1, s2 rd` 计算 `s1 + s2`。
-- 一个源可以是立即数，但不能同时两个都是立即数；立即数按无符号值使用，环绕按 64-bit 运算。
-- `LSFT amount, value rd` 与 `LRSFT amount, value rd` 中，`amount` 为第一个操作数（寄存器或立即数），
-  `value` 必须为寄存器；移位量 `>= 64` 时结果为 0。
-- `LGR s1, s2 rd` 按无符号值比较：`rd = (s1 > s2) ? 1 : 0`。
-- `STRAI immlen, imm addr` 中 `immlen` 取 0..5，表示立即数位宽为 `2^immlen` 位（例如 `immlen=3` 为 8-bit）。
-- 所有数据访存为 64-bit 小端访问，要求 8 字节对齐；非法地址或权限错误会进入异常流程。
-- 手工调用使用两条相邻指令建立返回地址：
+- 标量 ALU 的两个源按 `s1, s2` 顺序排列, 结果写入接收者: `SADD s1, s2 rd` 计算 `s1 + s2`. 
+- 一个源可以是立即数, 但不能同时两个都是立即数; 立即数按无符号值使用, 环绕按 64-bit 运算. 
+- `LSFT amount, value rd` 与 `LRSFT amount, value rd` 中, `amount` 为第一个操作数（寄存器或立即数）, 
+  `value` 必须为寄存器; 移位量 `>= 64` 时结果为 0. 
+- `LGR s1, s2 rd` 按无符号值比较: `rd = (s1 > s2) ? 1 : 0`. 
+- `STRAI immlen, imm addr` 中 `immlen` 取 0..5, 表示立即数位宽为 `2^immlen` 位（例如 `immlen=3` 为 8-bit）. 
+- 所有数据访存为 64-bit 小端访问, 要求 8 字节对齐; 非法地址或权限错误会进入异常流程. 
+- 手工调用使用两条相邻指令建立返回地址: 
 
 ```asm
 SADD 8, NIP LR      // LR = 当前地址 + 8 + 8 = JMP 的下一条指令地址
 JMP target          // 间接调用可用 JMP NRx
 ```
 
-函数返回使用 `JMP LR`。栈操作示例：
+函数返回使用 `JMP LR`. 栈操作示例: 
 
 ```asm
 SSUB TPR, 8 TPR     // 分配 8 字节栈空间
@@ -250,85 +250,85 @@ LOAD NR1 TPR        // 读取
 SADD TPR, 8 TPR     // 释放
 ```
 
-完整的指令编码、立即数布局和语义见 [`arch-guide.md`](arch-guide.md)。
+完整的指令编码、立即数布局和语义见 [`arch-guide.md`](arch-guide.md). 
 
 ### 内存映射与运行模式
 
-物理内存大小由配置中的 `memory_size` 决定。RAM 之外，`0x10000000` 起为 MMIO 窗口，
-每个设备占 `0x1000` 字节：
+物理内存大小由配置中的 `memory_size` 决定. RAM 之外, `0x10000000` 起为 MMIO 窗口, 
+每个设备占 `0x1000` 字节: 
 
-| 基址 | 设备 | 主要寄存器 |
-|---|---|---|
-| `0x10000000` | 终端 `Terminal` | `+0x00 TX`、`+0x08 STATUS` |
-| `0x10001000` | 时钟 `Clock` | `+0x00 FREQUENCY`、`+0x08 CONTROL`、`+0x10 TICKS`、`+0x18 COMPARE` |
-| `0x10002000` | MMU 配置 | `+0x00 START`、`+0x08 LENGTH`、`+0x10 PERMISSIONS`、`+0x18 COMMAND`、`+0x20 STATUS`、`+0x28 REGION_COUNT` |
-| `0x10003000` | 中断控制器 `INTC` | `+0x00 PENDING`、`+0x08 ENABLE`、`+0x10 CLEAR`、`+0x18 TRIGGER` |
+| 基址         | 设备              | 主要寄存器                                                                                                |
+|--------------|-------------------|-----------------------------------------------------------------------------------------------------------|
+| `0x10000000` | 终端 `Terminal`   | `+0x00 TX`、`+0x08 STATUS`                                                                                |
+| `0x10001000` | 时钟 `Clock`      | `+0x00 FREQUENCY`、`+0x08 CONTROL`、`+0x10 TICKS`、`+0x18 COMPARE`                                        |
+| `0x10002000` | MMU 配置          | `+0x00 START`、`+0x08 LENGTH`、`+0x10 PERMISSIONS`、`+0x18 COMMAND`、`+0x20 STATUS`、`+0x28 REGION_COUNT` |
+| `0x10003000` | 中断控制器 `INTC` | `+0x00 PENDING`、`+0x08 ENABLE`、`+0x10 CLEAR`、`+0x18 TRIGGER`                                           |
 
-- **特权级**：Supervisor 与 User；复位后为 Supervisor，BootLoader 拉起下一阶段后也仍为 Supervisor。
-  `STATUS.MODE` 只会被 trap（自动切到 Supervisor）和 `ERET`（恢复为 `STATUS.PMODE`）改变；
-  镜像段的 `USER` 标志只是 MMU 权限位，不是运行模式选择位。MMIO 只允许 Supervisor 访问。
-- **进入 User 态**：内核设置用户代码/数据/栈的 MMU 区域（带 `USER` 权限）、异常向量表、`EPC=用户入口`、
-  `STATUS.PMODE=0`、`PIE=期望的 IE`，然后执行 `ERET`；用户程序通过 `TRAP SOFT`、异常或中断 trap
-  自动回到 Supervisor，由内核保存/恢复上下文并调度。硬件进入 trap 时不会自动压栈或切换栈，
-  通用寄存器和 trap frame 由软件保存。
-- **硬件 MMU 范围**：当前硬件是一个**物理地址区间权限检查器（类似 MPU）**：访存/取指直接使用物理地址，
-  硬件检查已登记区间的 R/W/X/USER 权限，但没有页表基址寄存器、TLB、页表遍历和缺页异常。
-  因此当前内核只能做物理区间划分/权限切换，不能透明提供按进程的虚拟地址空间。
-  标准分页系统中的分工是：硬件负责每次访存的地址翻译与权限检查（TLB 命中/页表遍历）并产生缺页异常；
-  内核负责虚拟地址空间布局、物理页分配、建立/修改页表、缺页异常处理和切换页表基址。
-  若要支持真正的虚拟内存，需要先扩展硬件 MMU，再在内核实现页表管理，而不是把逐次访存翻译放进内核或系统调用。
-- **CSR**：`STATUS=0`、`EPC=1`、`CAUSE=2`、`FAULT_ADDR=3`、`VECTOR_BASE=4`、`SCRATCH=5`。
-- **异常向量**：`1` 非法指令、`2` 内存访问异常、`3` MMIO 异常、`4` 磁盘错误、`5` `TRAP SOFT`；
-  中断向量为 `16` Timer、`17` Disk、`18` Software。
-- 发生 trap 时硬件只更新 CSR 并跳转到 `VECTOR_BASE + vector * 8` 指向的 handler；
-  不会自动压栈或切换栈，trap frame 由软件自行设计。
+- **特权级**: Supervisor 与 User; 复位后为 Supervisor, BootLoader 拉起下一阶段后也仍为 Supervisor. 
+  `STATUS.MODE` 只会被 trap（自动切到 Supervisor）和 `ERET`（恢复为 `STATUS.PMODE`）改变; 
+  镜像段的 `USER` 标志只是 MMU 权限位, 不是运行模式选择位. MMIO 只允许 Supervisor 访问. 
+- **进入 User 态**: 内核设置用户代码/数据/栈的 MMU 区域（带 `USER` 权限）、异常向量表、`EPC=用户入口`、
+  `STATUS.PMODE=0`、`PIE=期望的 IE`, 然后执行 `ERET`; 用户程序通过 `TRAP SOFT`、异常或中断 trap
+  自动回到 Supervisor, 由内核保存/恢复上下文并调度. 硬件进入 trap 时不会自动压栈或切换栈, 
+  通用寄存器和 trap frame 由软件保存. 
+- **硬件 MMU 范围**: 当前硬件是一个**物理地址区间权限检查器（类似 MPU）**: 访存/取指直接使用物理地址, 
+  硬件检查已登记区间的 R/W/X/USER 权限, 但没有页表基址寄存器、TLB、页表遍历和缺页异常. 
+  因此当前内核只能做物理区间划分/权限切换, 不能透明提供按进程的虚拟地址空间. 
+  标准分页系统中的分工是: 硬件负责每次访存的地址翻译与权限检查（TLB 命中/页表遍历）并产生缺页异常; 
+  内核负责虚拟地址空间布局、物理页分配、建立/修改页表、缺页异常处理和切换页表基址. 
+  若要支持真正的虚拟内存, 需要先扩展硬件 MMU, 再在内核实现页表管理, 而不是把逐次访存翻译放进内核或系统调用. 
+- **CSR**: `STATUS=0`、`EPC=1`、`CAUSE=2`、`FAULT_ADDR=3`、`VECTOR_BASE=4`、`SCRATCH=5`. 
+- **异常向量**: `1` 非法指令、`2` 内存访问异常、`3` MMIO 异常、`4` 磁盘错误、`5` `TRAP SOFT`; 
+  中断向量为 `16` Timer、`17` Disk、`18` Software. 
+- 发生 trap 时硬件只更新 CSR 并跳转到 `VECTOR_BASE + vector * 8` 指向的 handler; 
+  不会自动压栈或切换栈, trap frame 由软件自行设计. 
 
-MMU 权限、BootLoader 细节和异常/中断语义见 [`arch-guide.md`](arch-guide.md) 的 2.5–2.10 节。
+MMU 权限、BootLoader 细节和异常/中断语义见 [`arch-guide.md`](arch-guide.md) 的 2.5–2.10 节. 
 
 ## 为 RISC-Wind 编写程序
 
 ### 终端输出、内存与 MMIO I/O
 
-- **终端输出**：向 MMIO 地址 `0x10000000`（`TX`）写入 64-bit 值，终端把低 8 位作为字符输出；
-  `0x10000008`（`STATUS`）bit0 恒为 1。终端只写，没有输入寄存器。
-- **内存读写**：使用 `LOAD` / `STR` / `STRAI` 等指令，64-bit 小端、8 字节对齐；
-  字节数组需要按对齐字读取后用移位和掩码提取，或直接使用 `wind_io.asm` 的 `wind_puts`。
-- **MMIO 设备**：所有 MMIO 访问都是 64-bit 对齐，并且只允许 Supervisor 访问；
-  时钟、MMU 配置和中断控制器见上方内存映射表及 `arch-guide.md` 2.7 节。
-- **User 态输出限制**：User 态访问任何 MMIO（包括终端 `0x10000000`）都会触发 MMIO 异常（向量 3）。
-  `Lib/wind_io.asm` 的函数直接写终端 MMIO，只能用于 Supervisor 态（内核或独立 Supervisor 程序）；
-  User 态程序必须通过 `TRAP SOFT` 等 trap 请求内核代为输出，系统调用约定由内核自行定义。
-- **持久化 I/O**：SSD 以 4096 字节块为单位，通过 `TRAP DISK` 异步读写（BootLoader 就是其示例）；
-  当前没有文件系统和键盘输入设备，输入可来自内存数据、BootLoader 预置区域或 SSD 块。
+- **终端输出**: 向 MMIO 地址 `0x10000000`（`TX`）写入 64-bit 值, 终端把低 8 位作为字符输出; 
+  `0x10000008`（`STATUS`）bit0 恒为 1. 终端只写, 没有输入寄存器. 
+- **内存读写**: 使用 `LOAD` / `STR` / `STRAI` 等指令, 64-bit 小端、8 字节对齐; 
+  字节数组需要按对齐字读取后用移位和掩码提取, 或直接使用 `wind_io.asm` 的 `wind_puts`. 
+- **MMIO 设备**: 所有 MMIO 访问都是 64-bit 对齐, 并且只允许 Supervisor 访问; 
+  时钟、MMU 配置和中断控制器见上方内存映射表及 `arch-guide.md` 2.7 节. 
+- **User 态输出限制**: User 态访问任何 MMIO（包括终端 `0x10000000`）都会触发 MMIO 异常（向量 3）. 
+  `Lib/wind_io.asm` 的函数直接写终端 MMIO, 只能用于 Supervisor 态（内核或独立 Supervisor 程序）; 
+  User 态程序必须通过 `TRAP SOFT` 等 trap 请求内核代为输出, 系统调用约定由内核自行定义. 
+- **持久化 I/O**: SSD 以 4096 字节块为单位, 通过 `TRAP DISK` 异步读写（BootLoader 就是其示例）; 
+  当前没有文件系统和键盘输入设备, 输入可来自内存数据、BootLoader 预置区域或 SSD 块. 
 
-完整说明与全部示例见 [`Lib/wind_io.md`](Lib/wind_io.md)。该文档同时列出 `Lib/wind_io.asm` 的
-`wind_putc`、`wind_puts`、`wind_puthex64`、`wind_putdec` 四个函数的参数、寄存器和栈使用约定，
-并详细说明特权级切换、硬件 MMU 范围以及 User 态输出限制。
+完整说明与全部示例见 [`Lib/wind_io.md`](Lib/wind_io.md). 该文档同时列出 `Lib/wind_io.asm` 的
+`wind_putc`、`wind_puts`、`wind_puthex64`、`wind_putdec` 四个函数的参数、寄存器和栈使用约定, 
+并详细说明特权级切换、硬件 MMU 范围以及 User 态输出限制. 
 
-### 方式一：WindAssembly 汇编
+### 方式一: WindAssembly 汇编
 
-适合底层控制、启动代码、实验指令与系统机制。汇编流程：
+适合底层控制、启动代码、实验指令与系统机制. 汇编流程: 
 
 ```powershell
 build\windasm.exe Examples\fib30.asm -o .temp\fib30_asm.img -e entry
 ```
 
-WindAssembly 支持：
+WindAssembly 支持: 
 
-- 标签与跨段跳转、`@[code]` / `@[data]` 段声明、段权限与 `USER` 标志；
-- `@[byte(n)]`、`@[chars(zero_end=...)]` 数据定义与 BSS；
-- `#define` 文本宏与带参数宏、`%%local` 局部标签、`@[include(path=...)]`；
-- `LET cond_reg, base+offset name` 地址表达式变量；
-- `ADDR symbol reg` 取地址伪指令；
-- `windasm -c` 生成 `RWINDOBJ`，配合 `windld` 做多模块链接。
+- 标签与跨段跳转、`@[code]` / `@[data]` 段声明、段权限与 `USER` 标志; 
+- `@[byte(n)]`、`@[chars(zero_end=...)]` 数据定义与 BSS; 
+- `#define` 文本宏与带参数宏、`%%local` 局部标签、`@[include(path=...)]`; 
+- `LET cond_reg, base+offset name` 地址表达式变量; 
+- `ADDR symbol reg` 取地址伪指令; 
+- `windasm -c` 生成 `RWINDOBJ`, 配合 `windld` 做多模块链接. 
 
-详细语法见 [`Assembler/pseudo_inst.md`](Assembler/pseudo_inst.md)。常用宏（乘法、除法、算术右移等）
-见 `Lib/wind_macros.asm`，终端输出函数见 `Lib/wind_io.asm`，手写递归示例见 `Examples/fib30.asm`。
+详细语法见 [`Assembler/pseudo_inst.md`](Assembler/pseudo_inst.md). 常用宏（乘法、除法、算术右移等）
+见 `Lib/wind_macros.asm`, 终端输出函数见 `Lib/wind_io.asm`, 手写递归示例见 `Examples/fib30.asm`. 
 
-### 方式二：C 语言 + LLVM 18 后端
+### 方式二: C 语言 + LLVM 18 后端
 
-C 语言由两条命令编译到 WindAssembly：`clang -O2 -S -emit-llvm` 负责 LLVM IR 优化，
-`windllc-llvm` 负责指令选择、寄存器分配和 WindAssembly 发射。
+C 语言由两条命令编译到 WindAssembly: `clang -O2 -S -emit-llvm` 负责 LLVM IR 优化, 
+`windllc-llvm` 负责指令选择、寄存器分配和 WindAssembly 发射. 
 
 ```c
 // Examples/fib30.c
@@ -351,15 +351,15 @@ Compiler\llvm\build\windllc-llvm.exe .temp\fib30.ll `
 build\windasm.exe .temp\fib30.s -o .temp\fib30.img -e _start
 ```
 
-`--start entry` 会额外生成 `_start` 包装代码：设置栈顶（默认 `0x1F000`，可用 `--stack-top` 修改）、
-调用 `entry`，返回后执行 `HALT`。如果已有 `.ll`，可以先运行 `opt -O2` 再交给 `windllc-llvm`。
+`--start entry` 会额外生成 `_start` 包装代码: 设置栈顶（默认 `0x1F000`, 可用 `--stack-top` 修改）、
+调用 `entry`, 返回后执行 `HALT`. 如果已有 `.ll`, 可以先运行 `opt -O2` 再交给 `windllc-llvm`. 
 
-C ABI、支持特性、运行库辅助函数和限制见 [`Compiler/abi.md`](Compiler/abi.md)；
-LLVM 后端构建与选项见 [`Compiler/llvm/README.md`](Compiler/llvm/README.md)。
+C ABI、支持特性、运行库辅助函数和限制见 [`Compiler/abi.md`](Compiler/abi.md); 
+LLVM 后端构建与选项见 [`Compiler/llvm/README.md`](Compiler/llvm/README.md). 
 
 ### 多文件与链接
 
-多个汇编文件（或由编译器生成的目标）可以先分别生成可重定位目标，再用 linker script 链接：
+多个汇编文件（或由编译器生成的目标）可以先分别生成可重定位目标, 再用 linker script 链接: 
 
 ```powershell
 build\windasm.exe -c a.asm -o a.rwo
@@ -367,7 +367,7 @@ build\windasm.exe -c b.asm -o b.rwo
 build\windld.exe -T layout.ld -o app.img -e _start a.rwo b.rwo
 ```
 
-`layout.ld` 示例：
+`layout.ld` 示例: 
 
 ```ld
 ENTRY(_start)
@@ -378,18 +378,18 @@ SECTIONS {
 }
 ```
 
-可重定位模式下不能用 `@[set_locate]`；跨模块引用的符号和入口符号需要用 `@[export]` 导出。
-`@[code(name="...")]` / `@[data(..., name="...")]` 可自定义输入节名，供 linker script 匹配。
+可重定位模式下不能用 `@[set_locate]`; 跨模块引用的符号和入口符号需要用 `@[export]` 导出. 
+`@[code(name="...")]` / `@[data(..., name="...")]` 可自定义输入节名, 供 linker script 匹配. 
 
 ## 文档索引
 
-| 文档 | 内容 |
-|---|---|
-| [`arch-guide.md`](arch-guide.md) | 架构与指令集权威规范：编码、寄存器、系统 CSR/异常/中断、MMIO、镜像格式 |
-| [`Assembler/pseudo_inst.md`](Assembler/pseudo_inst.md) | WindAssembly 汇编语法、伪指令、宏、数据段、可重定位目标与链接 |
-| [`Lib/wind_io.md`](Lib/wind_io.md) | 终端 MMIO、内存/MMIO 读写规则、汇编 I/O 库 API、C 调用示例、特权级切换与输出限制 |
-| [`Compiler/abi.md`](Compiler/abi.md) | C ABI、调用约定、栈布局、编译器流水线、支持范围与限制 |
-| [`Compiler/llvm/README.md`](Compiler/llvm/README.md) | LLVM 18 out-of-tree 后端的构建、选项、实现结构与使用示例 |
-| [`Examples/fib30.asm`](Examples/fib30.asm) | 手写 WindAssembly 递归 `fib(30)` 示例 |
-| [`Examples/fib30.c`](Examples/fib30.c) | C 语言 `fib(30)` 示例 |
-| [`Examples/io_demo.c`](Examples/io_demo.c) | C 调用 `Lib/wind_io.asm` 汇编 I/O 库的示例 |
+| 文档                                                   | 内容                                                                             |
+|--------------------------------------------------------|----------------------------------------------------------------------------------|
+| [`arch-guide.md`](arch-guide.md)                       | 架构与指令集权威规范: 编码、寄存器、系统 CSR/异常/中断、MMIO、镜像格式           |
+| [`Assembler/pseudo_inst.md`](Assembler/pseudo_inst.md) | WindAssembly 汇编语法、伪指令、宏、数据段、可重定位目标与链接                    |
+| [`Lib/wind_io.md`](Lib/wind_io.md)                     | 终端 MMIO、内存/MMIO 读写规则、汇编 I/O 库 API、C 调用示例、特权级切换与输出限制 |
+| [`Compiler/abi.md`](Compiler/abi.md)                   | C ABI、调用约定、栈布局、编译器流水线、支持范围与限制                            |
+| [`Compiler/llvm/README.md`](Compiler/llvm/README.md)   | LLVM 18 out-of-tree 后端的构建、选项、实现结构与使用示例                         |
+| [`Examples/fib30.asm`](Examples/fib30.asm)             | 手写 WindAssembly 递归 `fib(30)` 示例                                            |
+| [`Examples/fib30.c`](Examples/fib30.c)                 | C 语言 `fib(30)` 示例                                                            |
+| [`Examples/io_demo.c`](Examples/io_demo.c)             | C 调用 `Lib/wind_io.asm` 汇编 I/O 库的示例                                       |
