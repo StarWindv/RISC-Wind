@@ -1,0 +1,191 @@
+cmake_minimum_required(VERSION 3.20)
+project(CPUEmulator C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+
+set(LLVM_ROOT "" CACHE PATH "LLVM 18 installation prefix (optional)")
+
+if(CMAKE_C_COMPILER_ID MATCHES "Clang" OR CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    add_compile_options(-Wall -Wextra -Wpedantic)
+    if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+        add_compile_options(-Wno-gnu-binary-literal)
+        set(LLVM_RESOURCE_DIR "" CACHE PATH "Clang resource directory (optional; defaults to a directory under LLVM_ROOT when set)")
+        if(NOT LLVM_RESOURCE_DIR AND LLVM_ROOT)
+            file(GLOB _WIND_CLANG_RESOURCE_DIRS LIST_DIRECTORIES true "${LLVM_ROOT}/lib/clang/*")
+            if(_WIND_CLANG_RESOURCE_DIRS)
+                list(SORT _WIND_CLANG_RESOURCE_DIRS)
+                list(GET _WIND_CLANG_RESOURCE_DIRS -1 LLVM_RESOURCE_DIR)
+            endif()
+        endif()
+        if(LLVM_RESOURCE_DIR)
+            add_compile_options(-resource-dir "${LLVM_RESOURCE_DIR}")
+        endif()
+    endif()
+endif()
+
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+add_library(devices STATIC
+    Devices/mmio.c
+    Devices/terminal.c
+    Devices/clock.c
+    Devices/interrupt_controller.c
+)
+
+add_library(storage_ssd STATIC
+    SSD/ssd.c
+)
+
+add_library(cpu_core STATIC
+    CPU/cpu.c
+    CPU/cpu_system.c
+    CPU/mmu.c
+    CPU/mmu_io.c
+    CPU/boot.c
+)
+target_link_libraries(cpu_core PUBLIC devices)
+
+add_library(assembler_core STATIC
+    Assembler/source.c
+    Assembler/source_util.c
+    Assembler/assembler.c
+    Assembler/assembler_codegen.c
+    Assembler/assembler_parser.c
+    Assembler/assembler_directives.c
+    Assembler/assembler_system.c
+    Assembler/assembler_object.c
+)
+
+add_executable(windasm Assembler/main.c)
+target_link_libraries(windasm PRIVATE assembler_core)
+
+add_library(linker_core STATIC
+    Linker/linker.c
+    Linker/linker_script.c
+)
+target_include_directories(linker_core PUBLIC Linker)
+
+add_executable(windld Linker/windld.c)
+target_link_libraries(windld PRIVATE linker_core)
+
+add_executable(linker_test Linker/linker_test.c)
+target_link_libraries(linker_test PRIVATE linker_core assembler_core cpu_core)
+add_test(NAME linker_test COMMAND linker_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(macro_test Lib/macro_test.c)
+target_link_libraries(macro_test PRIVATE assembler_core cpu_core)
+add_test(NAME macro_test COMMAND macro_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(emulator CPU/main.c)
+target_link_libraries(emulator PRIVATE cpu_core storage_ssd)
+
+enable_testing()
+file(MAKE_DIRECTORY "${CMAKE_SOURCE_DIR}/.temp")
+
+add_executable(ssd_test SSD/ssd_test.c)
+target_link_libraries(ssd_test PRIVATE storage_ssd)
+add_test(NAME ssd_test COMMAND ssd_test .temp/ssd_test_image.bin WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(device_test Devices/device_test.c)
+target_link_libraries(device_test PRIVATE cpu_core)
+add_test(NAME device_test COMMAND device_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(cpu_test CPU/cpu_test.c)
+target_link_libraries(cpu_test PRIVATE cpu_core)
+add_test(NAME cpu_test COMMAND cpu_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(cpu_ssd_test CPU/cpu_ssd_test.c)
+target_link_libraries(cpu_ssd_test PRIVATE cpu_core storage_ssd)
+add_test(NAME cpu_ssd_test COMMAND cpu_ssd_test .temp/cpu_ssd_test_image.bin WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(boot_test CPU/boot_test.c)
+target_link_libraries(boot_test PRIVATE cpu_core)
+add_test(NAME boot_test COMMAND boot_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(mmu_test CPU/mmu_test.c)
+target_link_libraries(mmu_test PRIVATE cpu_core)
+add_test(NAME mmu_test COMMAND mmu_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(system_test CPU/system_test.c)
+target_link_libraries(system_test PRIVATE cpu_core)
+add_test(NAME system_test COMMAND system_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(assembler_test Assembler/assembler_test.c)
+target_link_libraries(assembler_test PRIVATE assembler_core cpu_core)
+add_test(NAME assembler_test COMMAND assembler_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(bootloader_test BootLoader/bootloader_test.c)
+target_link_libraries(bootloader_test PRIVATE assembler_core cpu_core storage_ssd)
+add_test(NAME bootloader_test COMMAND bootloader_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+set(_WIND_LLVM_HINTS)
+if(LLVM_ROOT)
+    list(APPEND _WIND_LLVM_HINTS "${LLVM_ROOT}")
+endif()
+if(DEFINED ENV{LLVM_HOME})
+    list(APPEND _WIND_LLVM_HINTS "$ENV{LLVM_HOME}")
+endif()
+if(DEFINED ENV{LLVM_ROOT})
+    list(APPEND _WIND_LLVM_HINTS "$ENV{LLVM_ROOT}")
+endif()
+find_path(LLVM_C_INCLUDE_DIR NAMES llvm-c/Core.h
+    HINTS ${_WIND_LLVM_HINTS} PATH_SUFFIXES include)
+find_library(LLVM_C_LIBRARY NAMES LLVM-C LLVM-C.lib
+    HINTS ${_WIND_LLVM_HINTS} PATH_SUFFIXES lib lib64 bin)
+find_program(LLVM_C_DLL NAMES LLVM-C.dll
+    HINTS ${_WIND_LLVM_HINTS} PATH_SUFFIXES bin)
+find_program(WIND_CLANG NAMES clang clang.exe
+    HINTS ${_WIND_LLVM_HINTS} PATH_SUFFIXES bin)
+set(WIND_LLVM_WINDLLC "${CMAKE_SOURCE_DIR}/Compiler/llvm/build/windllc-llvm.exe" CACHE FILEPATH "Out-of-tree LLVM Wind target driver")
+if(EXISTS "${LLVM_C_INCLUDE_DIR}/llvm-c/Core.h" AND EXISTS "${LLVM_C_LIBRARY}")
+    add_executable(windllc
+        Compiler/windllc.c
+        Compiler/windllc_codegen.c
+        Compiler/windllc_emit.c
+        Compiler/windllc_call.c
+    )
+    target_include_directories(windllc PRIVATE "${LLVM_C_INCLUDE_DIR}")
+    target_link_libraries(windllc PRIVATE "${LLVM_C_LIBRARY}")
+    if(EXISTS "${LLVM_C_DLL}")
+        add_custom_command(TARGET windllc POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${LLVM_C_DLL}" "$<TARGET_FILE_DIR:windllc>"
+        )
+    endif()
+    add_executable(compiler_test_runner Compiler/compiler_test.c)
+    target_link_libraries(compiler_test_runner PRIVATE cpu_core)
+    if(WIND_CLANG)
+        add_test(NAME compiler_test COMMAND "${CMAKE_COMMAND}"
+            "-DCLANG=${WIND_CLANG}"
+            "-DCLANG_RESOURCE_DIR=${LLVM_RESOURCE_DIR}"
+            "-DWINDLLC=$<TARGET_FILE:windllc>"
+            "-DWINDASM=$<TARGET_FILE:windasm>"
+            "-DRUNNER=$<TARGET_FILE:compiler_test_runner>"
+            "-DSOURCE=${CMAKE_SOURCE_DIR}/Compiler/test_program.c"
+            "-DWORKDIR=${CMAKE_SOURCE_DIR}/.temp"
+            "-DSOURCEDIR=${CMAKE_SOURCE_DIR}"
+            -P "${CMAKE_SOURCE_DIR}/Compiler/run_compiler_test.cmake"
+        )
+        if(EXISTS "${WIND_LLVM_WINDLLC}")
+            file(MAKE_DIRECTORY "${CMAKE_SOURCE_DIR}/.temp/llvm")
+            add_test(NAME compiler_llvm_test COMMAND "${CMAKE_COMMAND}"
+                "-DCLANG=${WIND_CLANG}"
+                "-DCLANG_RESOURCE_DIR=${LLVM_RESOURCE_DIR}"
+                "-DWINDLLC=${WIND_LLVM_WINDLLC}"
+                "-DWINDASM=$<TARGET_FILE:windasm>"
+                "-DRUNNER=$<TARGET_FILE:compiler_test_runner>"
+                "-DSOURCE=${CMAKE_SOURCE_DIR}/Compiler/test_program.c"
+                "-DWORKDIR=${CMAKE_SOURCE_DIR}/.temp/llvm"
+                "-DSOURCEDIR=${CMAKE_SOURCE_DIR}"
+                -P "${CMAKE_SOURCE_DIR}/Compiler/run_compiler_test.cmake"
+            )
+        endif()
+    else()
+        message(STATUS "clang not found; skipping compiler integration tests (set -DWIND_CLANG=...)")
+    endif()
+else()
+    message(STATUS "LLVM C API not found; skipping windllc target (set -DLLVM_ROOT=... or LLVM_C_INCLUDE_DIR/LLVM_C_LIBRARY)")
+endif()

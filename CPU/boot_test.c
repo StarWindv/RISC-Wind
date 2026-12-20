@@ -1,0 +1,196 @@
+#include "./boot.h"
+#include "../Image/image_format.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define TEST_CONFIG_PATH ".temp/boot_test_config.bin"
+#define TEST_BAD_CONFIG_PATH ".temp/boot_test_bad_config.bin"
+#define TEST_BOOTLOADER_PATH ".temp/boot_test_bootloader.bin"
+#define TEST_MEMORY_SIZE 0x4000ULL
+#define TEST_RESET_VECTOR 0x200ULL
+#define TEST_BOOTLOADER_LOAD_ADDRESS 0x200ULL
+#define TEST_DATA_ADDRESS 0x300ULL
+#define TEST_BSS_ADDRESS 0x400ULL
+#define TEST_CODE_SIZE 32U
+#define TEST_DATA_SIZE 8U
+#define TEST_BSS_SIZE 16U
+#define TEST_IMAGE_SIZE (IMAGE_HEADER_SIZE + 3U * IMAGE_SEGMENT_ENTRY_SIZE + TEST_CODE_SIZE + TEST_DATA_SIZE)
+
+static int failures = 0;
+
+static void test_check(bool condition, const char *description) {
+    if (condition) {
+        printf("[PASS] %s\n", description);
+    } else {
+        fprintf(stderr, "[FAIL] %s\n", description);
+        failures++;
+    }
+}
+
+static void write_le32(uint8_t *destination, uint32_t value) {
+    destination[0] = (uint8_t)(value);
+    destination[1] = (uint8_t)(value >> 8);
+    destination[2] = (uint8_t)(value >> 16);
+    destination[3] = (uint8_t)(value >> 24);
+}
+
+static void write_le64(uint8_t *destination, uint64_t value) {
+    for (unsigned int index = 0; index < 8; index++) {
+        destination[index] = (uint8_t)(value >> (index * 8));
+    }
+}
+
+static bool write_file(const char *path, const uint8_t *data, size_t size) {
+    FILE *file = fopen(path, "wb");
+    if (file == NULL) {
+        return false;
+    }
+    bool ok = fwrite(data, 1, size, file) == size;
+    if (fclose(file) != 0) {
+        ok = false;
+    }
+    return ok;
+}
+
+static bool build_config(
+    const char *path,
+    uint64_t memory_size,
+    uint64_t reset_vector,
+    uint64_t bootloader_load_address,
+    const char *bootloader_path
+) {
+    uint8_t bytes[BOOT_CONFIG_SIZE];
+    memset(bytes, 0, sizeof(bytes));
+    write_le64(bytes + BOOT_CONFIG_OFFSET_MEMORY_SIZE, memory_size);
+    write_le64(bytes + BOOT_CONFIG_OFFSET_RESET_VECTOR, reset_vector);
+    write_le64(bytes + BOOT_CONFIG_OFFSET_BOOTLOADER_LOAD_ADDRESS, bootloader_load_address);
+    size_t path_length = strlen(bootloader_path);
+    if (path_length >= BOOTLOADER_PATH_CAPACITY) {
+        return false;
+    }
+    memcpy(bytes + BOOT_CONFIG_OFFSET_BOOTLOADER_PATH, bootloader_path, path_length);
+    return write_file(path, bytes, sizeof(bytes));
+}
+
+int main(void) {
+    remove(TEST_CONFIG_PATH);
+    remove(TEST_BAD_CONFIG_PATH);
+    remove(TEST_BOOTLOADER_PATH);
+
+    uint8_t code[TEST_CODE_SIZE];
+    for (unsigned int index = 0; index < TEST_CODE_SIZE; index++) {
+        code[index] = (uint8_t)(0xA0U + index);
+    }
+    uint8_t data[TEST_DATA_SIZE];
+    for (unsigned int index = 0; index < TEST_DATA_SIZE; index++) {
+        data[index] = (uint8_t)(0x50U + index);
+    }
+
+    uint8_t image[TEST_IMAGE_SIZE];
+    memset(image, 0, sizeof(image));
+    memcpy(image + IMAGE_HEADER_OFFSET_MAGIC, IMAGE_MAGIC_TEXT, 8);
+    write_le32(image + IMAGE_HEADER_OFFSET_VERSION, IMAGE_VERSION);
+    write_le32(image + IMAGE_HEADER_OFFSET_SEGMENT_COUNT, 3);
+    write_le64(image + IMAGE_HEADER_OFFSET_ENTRY_ADDRESS, TEST_RESET_VECTOR);
+
+    uint64_t code_file_offset = IMAGE_HEADER_SIZE + 3U * IMAGE_SEGMENT_ENTRY_SIZE;
+    uint64_t data_file_offset = code_file_offset + TEST_CODE_SIZE;
+    uint8_t *entry = image + IMAGE_HEADER_SIZE;
+    write_le64(entry + IMAGE_SEGMENT_OFFSET_START_ADDRESS, TEST_BOOTLOADER_LOAD_ADDRESS);
+    write_le64(entry + IMAGE_SEGMENT_OFFSET_LENGTH, TEST_CODE_SIZE);
+    write_le64(entry + IMAGE_SEGMENT_OFFSET_FILE_OFFSET, code_file_offset);
+    write_le32(entry + IMAGE_SEGMENT_OFFSET_FLAGS, IMAGE_FLAG_READ | IMAGE_FLAG_EXECUTE | IMAGE_FLAG_OCCUPIES_FILE);
+
+    entry += IMAGE_SEGMENT_ENTRY_SIZE;
+    write_le64(entry + IMAGE_SEGMENT_OFFSET_START_ADDRESS, TEST_DATA_ADDRESS);
+    write_le64(entry + IMAGE_SEGMENT_OFFSET_LENGTH, TEST_DATA_SIZE);
+    write_le64(entry + IMAGE_SEGMENT_OFFSET_FILE_OFFSET, data_file_offset);
+    write_le32(entry + IMAGE_SEGMENT_OFFSET_FLAGS, IMAGE_FLAG_READ | IMAGE_FLAG_WRITE | IMAGE_FLAG_OCCUPIES_FILE);
+
+    entry += IMAGE_SEGMENT_ENTRY_SIZE;
+    write_le64(entry + IMAGE_SEGMENT_OFFSET_START_ADDRESS, TEST_BSS_ADDRESS);
+    write_le64(entry + IMAGE_SEGMENT_OFFSET_LENGTH, TEST_BSS_SIZE);
+    write_le64(entry + IMAGE_SEGMENT_OFFSET_FILE_OFFSET, 0);
+    write_le32(entry + IMAGE_SEGMENT_OFFSET_FLAGS, IMAGE_FLAG_READ | IMAGE_FLAG_WRITE | IMAGE_FLAG_BSS);
+
+    memcpy(image + code_file_offset, code, sizeof(code));
+    memcpy(image + data_file_offset, data, sizeof(data));
+
+    test_check(write_file(TEST_BOOTLOADER_PATH, image, sizeof(image)), "write BootLoader image container");
+    test_check(
+        build_config(TEST_CONFIG_PATH, TEST_MEMORY_SIZE, TEST_RESET_VECTOR, TEST_BOOTLOADER_LOAD_ADDRESS, TEST_BOOTLOADER_PATH),
+        "write config binary"
+    );
+
+    BooterLoader_t loader;
+    memset(&loader, 0, sizeof(loader));
+    test_check(booter_init(&loader, TEST_CONFIG_PATH), "load config through BooterLoader");
+    test_check(
+        loader.is_inited
+            && loader.config.memory_size == TEST_MEMORY_SIZE
+            && loader.config.reset_vector == TEST_RESET_VECTOR
+            && loader.config.bootloader_load_address == TEST_BOOTLOADER_LOAD_ADDRESS
+            && strcmp(loader.config.bootloader_path, TEST_BOOTLOADER_PATH) == 0,
+        "parsed config fields match"
+    );
+
+    CPU_t *cpu = booter_boot(&loader);
+    test_check(cpu != NULL, "booter boots CPU");
+    if (cpu != NULL) {
+        test_check(cpu->mmu.size == TEST_MEMORY_SIZE, "CPU memory size comes from config");
+        test_check(cpu->reg_s[NIP] == TEST_RESET_VECTOR, "reset vector set in NIP");
+        test_check(
+            mmu_check_access(&cpu->mmu, TEST_BOOTLOADER_LOAD_ADDRESS, TEST_CODE_SIZE, MMU_PERM_READ | MMU_PERM_EXECUTE)
+                && !mmu_check_access(&cpu->mmu, TEST_BOOTLOADER_LOAD_ADDRESS, 8, MMU_PERM_WRITE),
+            "code segment RX permissions enforced"
+        );
+        test_check(
+            mmu_check_access(&cpu->mmu, TEST_DATA_ADDRESS, TEST_DATA_SIZE, MMU_PERM_READ | MMU_PERM_WRITE)
+                && !mmu_check_access(&cpu->mmu, TEST_DATA_ADDRESS, 8, MMU_PERM_EXECUTE),
+            "data segment RW permissions enforced"
+        );
+
+        uint8_t readback_code[TEST_CODE_SIZE];
+        bool code_ok = cpu_memory_read(cpu, TEST_BOOTLOADER_LOAD_ADDRESS, readback_code, sizeof(readback_code));
+        test_check(code_ok && memcmp(readback_code, code, sizeof(code)) == 0, "BootLoader code segment loaded");
+
+        uint8_t readback_data[TEST_DATA_SIZE];
+        bool data_ok = cpu_memory_read(cpu, TEST_DATA_ADDRESS, readback_data, sizeof(readback_data));
+        test_check(data_ok && memcmp(readback_data, data, sizeof(data)) == 0, "BootLoader data segment loaded");
+
+        uint8_t readback_bss[TEST_BSS_SIZE];
+        bool bss_ok = cpu_memory_read(cpu, TEST_BSS_ADDRESS, readback_bss, sizeof(readback_bss));
+        bool bss_zero = bss_ok;
+        for (unsigned int index = 0; index < sizeof(readback_bss); index++) {
+            if (readback_bss[index] != 0) {
+                bss_zero = false;
+            }
+        }
+        test_check(bss_zero, "BootLoader BSS segment is zero initialized");
+
+        uint8_t byte = 0;
+        test_check(cpu_memory_read(cpu, TEST_MEMORY_SIZE, &byte, 1) == false, "memory beyond configured size rejected");
+        cpu_destroy(cpu);
+        free(cpu);
+    }
+
+    test_check(
+        build_config(TEST_BAD_CONFIG_PATH, TEST_MEMORY_SIZE, TEST_RESET_VECTOR + 1, TEST_BOOTLOADER_LOAD_ADDRESS, TEST_BOOTLOADER_PATH),
+        "write misaligned config"
+    );
+    BootConfig_t rejected_config;
+    test_check(!booter_load_config(TEST_BAD_CONFIG_PATH, &rejected_config), "reject misaligned reset vector");
+
+    remove(TEST_CONFIG_PATH);
+    remove(TEST_BAD_CONFIG_PATH);
+    remove(TEST_BOOTLOADER_PATH);
+
+    if (failures != 0) {
+        fprintf(stderr, "%d Boot test(s) failed\n", failures);
+        return 1;
+    }
+    printf("All boot tests passed\n");
+    return 0;
+}

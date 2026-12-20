@@ -1,9 +1,8 @@
 #ifndef CONSTANT_H
-  #define CONSTANT_H
+#define CONSTANT_H
 
-  #ifndef MAX_MEM_SIZE
-      #define MAX_MEM_SIZE 1024*1024*8
-  #endif // !MAX_MEM_SIZE
+#ifndef DEFAULT_MEMORY_SIZE
+#define DEFAULT_MEMORY_SIZE (1024ULL * 1024ULL * 8ULL)
+#endif
 
-#endif /* ifndef CONSTANT_H */
-
+#endif

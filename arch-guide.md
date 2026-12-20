@@ -17,8 +17,15 @@
     - [2.2 书写](#22-书写)
       - [2.2.1 描述](#221-描述)
       - [2.2.2 示例](#222-示例)
+      - [2.2.3 立即数指示位](#223-立即数指示位)
     - [2.3 碎碎念(Q and A)](#23-碎碎念q-and-a)
     - [2.4 其它说明](#24-其它说明)
+    - [2.5 配置信息](#25-配置信息)
+    - [2.6 镜像格式](#26-镜像格式)
+    - [2.7 MMIO 与设备](#27-mmio-与设备)
+    - [2.8 MMU 与内存权限](#28-mmu-与内存权限)
+    - [2.9 BootLoader 流程](#29-bootloader-流程)
+    - [2.10 系统控制、特权、异常与中断](#210-系统控制特权异常与中断)
 
 ---
 
@@ -44,16 +51,17 @@
 那么我们就只剩下了 [STP, SBP, LR, PC, FP, MX] 这六个, 然后再加 6 个通用寄存器
 按照一些传统, 直接提升到 2^4=16 个寄存器即可, 6 具名, 10 通用
 
-具名寄存器更名如下
+具名寄存器与通用寄存器编号如下
 
-01 - TPR - (Stack) Top Pointer Register     栈顶指针
-02 - BPR - (Stack) Bottom Pointer Register  "整个栈"的底
-03 - LR  - Link  Register
-04 - NIP - Next Instruction Pointer (PC)
-05 - FPR - Frame Pointer Register  "当前"帧底
-06 - MR  - Misc  Register
+00    - MR  - Misc  Register
+01~0A - NR1 ~ NRA - Normal Register 1 ~ A (通用寄存器)
+0B    - TPR - (Stack) Top Pointer Register     栈顶指针
+0C    - BPR - (Stack) Bottom Pointer Register  "整个栈"的底
+0D    - LR  - Link  Register
+0E    - NIP - Next Instruction Pointer (PC)
+0F    - FPR - Frame Pointer Register  "当前"帧底
 
-通用寄存器使用"N R {HexIndex}"作为名称, 
+通用寄存器使用 "NR{HexIndex}" 作为名称,
 例如第四号通用寄存器就是 "NR4", 释义为 "Normal Register 4"
 而第十号通用寄存器则是 "NRA", A 也就是十六进制的十
 
@@ -63,18 +71,38 @@
 
 用于砍掉特殊括号语法, 变量在非对应指令下都直接取内容, 而不是传统的直接操作地址
 
-LOAD  访存, 将内存的内容装载进寄存器, 只能用于搬内容
-ALOAD "Address Load", 访存, 
-      将变量的值视为地址, 然后取出此地址对应的内容装载进寄存器, 只能用于解引用
+LOAD  访存, "LOAD var rd": 将 var 对应内存中的值(64-bit)装载进寄存器 rd, 只能用于搬内容
+ALOAD "Address Load", 访存, "ALOAD var rd":
+      将 var 的值视为地址, 解引用取出此地址中存储的值(64-bit), 装载进寄存器 rd
 
-STR   访存, 将寄存器的值存入内存
+STR   访存, "STR reg var": 将寄存器 reg 的值(64-bit)直接存入变量 var 的内存
 STRAI 访存, 将立即数的值存入给定内存,
       例如 "STRAI 4, 65534 value",
-      它表示, 65534 是一个长度在16-bit内的值, 然后存入value的内存里
-STRA  访存, 将寄存器的值视为地址, 然后将此地址对应的内容存入给定内存
+      它表示 immlen=4, 立即数位宽为 2^4=16-bit, 65534 在此位宽内, 然后存入value的内存里
+      immlen 表示位数指数: 立即数位宽 = 2^immlen 位
+      例如 immlen=2 对应 4-bit 位宽, 最大值为 0b1111
+      imm 字段为 36-bit: 低 32-bit 存放立即数值, 高 4-bit (bit35~32) 作为指示位
+      立即数值最多 32-bit, 因此 immlen 只允许 0~5 (对应 1/2/4/8/16/32-bit 位宽)
+      更长的立即数以后由汇编器生成多条指令拼装
+STRA  访存, "STRA reg var": reg 中存储的是一个地址, 以该地址读取内存内容,
+      并把读到的值(64-bit)存入 var, 属于间接读
 ASTR  访存, 将rd的值视为地址, 把s1的内容写入rd给出的地址
+      两个参数均为寄存器; "写入地址来自寄存器值"
       "Address Store"
       "ASTR NR1 NR2"
+
+从内存中读取时一次得到寄存器宽度(64-bit)的值, 写入时同样写入 64-bit
+
+机器级访存约定 (var 简单形式):
+汇编器负责把含寄存器运算的地址表达式(如 LET 展开后的 FPR-8)降级为额外的地址计算指令,
+将有效地址存入某个临时寄存器 A; CPU 的访存指令只接受地址在寄存器中的形式.
+字段分配如下(s2 目前不使用):
+ - LOAD  var rd : s1=A, rd=dest        -> rd = mem[reg[A]]
+ - ALOAD var rd : s1=A, rd=dest        -> rd = mem[mem[reg[A]]]
+ - STR   reg var: s1=src, rd=A         -> mem[reg[A]] = reg[src]
+ - STRA  reg var: s1=ptr, rd=A         -> mem[reg[A]] = mem[reg[ptr]]
+ - STRAI imm var: rd=A, imm=value      -> mem[reg[A]] = imm
+ - ASTR  s1 rd  : s1=src, rd=A         -> mem[reg[A]] = reg[src]
 
 COPY  不可访存, 只用于寄存器间传递数据
       (其实就是传统汇编的MOVE, 功能是一致的, 只是语义更合理)
@@ -91,8 +119,12 @@ LOADI 砍掉,
 下方可能出现的"val"等均指寄存器
 
 SADD "Special Add", 三参, "SADD reg1, reg2 result", 不隐式改标志位/寄存器
+     两源一目标依次对应指令字段 s1, s2, rd
      是一种类似 RISC-V 的方案
 SSUB "Special Sub", 三参, 类似SADD
+     指令字段 s1, s2, rd 依次为第一操作数、第二操作数、结果接收者
+     "SSUB 4, TPR TPR" 中的 4 编码在指令 immediate 字段中, 表示把 4 - TPR 的结果存入 TPR
+     不支持 imm-imm (两个操作数同时为立即数)
 
 NANDT "NAnd Something to receiver" -> "NAnd to",
      三参, "NANDT reg1, reg2 receiver",
@@ -103,6 +135,10 @@ CMPT 砍掉, 可用SUBM模拟
 ARSFT 算数右移, 砍掉, 可以用逻辑位移模拟得到
 LRSFT 逻辑右移
 LSFT  左移, "LSFT 4, Value_or_Register Receiver"
+      s1 为条件(移位量)字段, 允许寄存器或立即数, 立即数编码在 imm 字段
+      s2 为被移位对象, 必须是寄存器; 结果写入 rd
+      不允许对立即数本身做移位; 立即数作为被移位数并写回寄存器的情形
+      需要汇编器做折叠, 不是 CPU 主动发起的
 
 (循环模拟的SHIFT太慢了, 请允许我开一点挂吧)
 (左移没有算数/逻辑的区分)
@@ -116,13 +152,13 @@ LGR "Left Greater than Right", 左是否大于右?
 
 ### 1.4 跳转族
 
-支持寄存器间接跳转, 不允许使用变量值作为地址进行跳转
+跳转目标可以是立即数或者寄存器
+JZ/JNZ 的 s1 位置必须是寄存器, 不能是变量
+target 也必须是寄存器/立即数, 不允许使用变量值作为地址进行跳转
 
 JMP  标准无条件跳转, "JMP address"
-JZ   两参(Jump-if-Zero variable target), 不依赖全局标志位, 当 variable 变量/寄存器的值==0时跳转到target
-JNZ  类似JZ, 当 variable 变量!=0时跳转到 target
-
-跳转族函数支持将寄存器/变量中的值视为地址来进行跳转
+JZ   两参(Jump-if-Zero variable target), 不依赖全局标志位, 当 s1 寄存器的值==0时跳转到target
+JNZ  类似JZ, 当 s1 寄存器的值!=0时跳转到 target
 
 ---
 
@@ -130,24 +166,38 @@ JNZ  类似JZ, 当 variable 变量!=0时跳转到 target
 
 HALT "挂空挡怠速行驶"
 
+TRAP 磁盘陷阱, 汇编格式:
+     "TRAP DISK, sub_op, addr_reg, mem_reg status_reg"
+     sub_op 为 SELECT_D / READ_D / WRITE_D
+     addr_reg 寄存器存放块地址, mem_reg 寄存器存放客户机内存缓冲区地址
+     status_reg 寄存器存放 8 字节完成状态写回地址
+     READ_D / WRITE_D 当前一次处理一个块, CPU 投递到 SSD 任务队列后立即继续执行
+
+TRAP SOFT "Software Trap", 无操作数的显式软件陷阱:
+     "TRAP SOFT"
+     触发同步异常向量 CPU_VECTOR_SOFTWARE_TRAP(5), EPC 指向该 TRAP SOFT 指令自身
+     它是通用 CPU 软件陷阱, 不绑定任何操作系统的 syscall 约定;
+     需要跳过 trap 的软件自行把 EPC 增加 8
+
 ---
 
 ### 1.6 统计
 
 寄存器:
- 1. 具名寄存器: [ TPR, BPR, LR, PCR, FPR, MR ]
+ 1. 具名寄存器: [ TPR, BPR, LR, NIP, FPR, MR ]
  2. 通用寄存器: [ NR1, NR2, ..., NR9, NRA ]
 
 助记符:
- 1. 内存与寄存器: [ LOAD, ALOAD, STR, STRA, STRAI, COPY, ASTR ]
- 2. ALU     : [ SADD, SSUB, NANDT, LSFT, LRSFT ]
- 3. 跳转族  : [ JMP, JZ, JNZ ]
- 4. CPU 状态: [ HALT ]
- 5. 比较    : [ LGR ]
+ 1. 内存与寄存器: [ LOAD, ALOAD, STR, STRA, STRAI, COPY, ASTR ]         (7)
+ 2. ALU     : [ SADD, SSUB, NANDT, LSFT, LRSFT ]                       (5)
+ 3. 跳转族  : [ JMP, JZ, JNZ ]                                        (3)
+ 4. CPU 状态: [ HALT, TRAP ]                                          (2)
+ 5. 系统/特权: [ CSR, ERET ]                                          (2)
+ 6. 比较    : [ LGR ]                                                 (1)
 
 共计:
- 6 + 10 = 16 寄存器
- 7 + 5 + 3 + 1 + 1 = 17 助记符
+ 6 + 10 = 16 通用/具名寄存器
+ 7 + 5 + 3 + 2 + 2 + 1 = 20 助记符
 
 ---
 
@@ -157,9 +207,16 @@ HALT "挂空挡怠速行驶"
 
 行注释    // Comment
 块注释    /* Comment */
-符号绑定  LET myvar SBP-1    伪指令
+符号绑定  LET Condition, source name    伪指令
+(LET 等同其它汇编器中的 EQU, 只是预处理替换, CPU 不认识它)
+(Condition 是由用户提供的寄存器, 汇编器在展开变量访问时用它做临时计算)
+(必须提供 Condition, 汇编器不隐藏占用任何寄存器)
+栈向低地址(向下)增长, 寄存器按 8 字节步长压栈
+汇编器需要额外临时寄存器时, 将 NRA 压栈保存, 使用后弹栈恢复
 (总之就是一点高级语言的习惯, let 用习惯了)
 (为什么一定要什么 EQU 之类的东西)
+
+伪指令与数据段语法见 Assembler/pseudo_inst.md
 
 寄存器/变量使用符号数学, 得到的是内存地址计算
 寄存器/变量使用汇编数学, 得到的是值计算
@@ -203,19 +260,41 @@ COPY BPR TPR
 
 COPY TPR FPR
 
-SSUB 4, TPR TPR
+SSUB TPR, 8 TPR
 
-LET original FPR-1
-LET offset   FPR-2
+LET NR1, FPR-8  original
+LET NR2, FPR-16 offset
 
-STRAI 1, 6 original
-STRAI 1, 8 offset
+STRAI 2, 6 original
+STRAI 2, 8 offset
 
 // original = original << offset
 LSFT offset, original original
 
 COPY FPR TPR
 ```
+
+#### 2.2.3 立即数指示位
+
+imm 字段 36-bit 中: 低 32-bit 为立即数数值, 高 4-bit (bit35~32, imm tag) 为指示位.
+不增加 kind/操作数格式; 由这 4-bit 指示立即数占哪个操作数位置, 或跳转寻址方式.
+
+ALU 指令(SADD/SSUB/NANDT/LGR/LSFT/LRSFT):
+ - bit35: 1 = 存在立即数操作数; 0 = 无立即数 (此时 bit34~32 必须为 0)
+ - bit34: 0 = 立即数占 s1 位置, 1 = 立即数占 s2 位置
+ - bit33~32: 保留为 0
+ - 因而天然不支持 imm-imm
+ - 立即数按无符号值使用, CPU 不做符号扩展
+ - 例: "SSUB 4, TPR TPR": tag bit35=1, bit34=0(占 s1 位置), imm=4, immlen=2, s2=TPR, rd=TPR
+ - 例: "LSFT 4, original original": tag bit35=1, bit34=0, imm=4, immlen=2, s2=original, rd=original
+
+跳转族(JMP/JZ/JNZ):
+ - 立即数目标统一采用相对下一条指令地址(next = 当前指令地址 + 8)的相对形式
+ - bit35: 0 = 立即数目标; 1 = 寄存器目标(目标地址为 rd 中的完整地址)
+ - 立即数目标时 bit34: 0 = 向前(next + imm), 1 = 向后(next - imm)
+ - bit33~32: 保留为 0; 寄存器目标时 bit34~32 保留为 0
+ - 汇编器负责计算目标偏移并决定方向, CPU 不做符号扩展
+ - JZ/JNZ 的条件值在 s1 寄存器中; 寄存器目标时目标寄存器为 rd
 
 ---
 
@@ -267,10 +346,264 @@ SWAR      : [UNPLANED]
 不考虑有符号数. CPU 本身就不该认识什么叫"有符号", "无符号",
     它必须只能认识"操作", "内存" 和 "寄存器" (以及立即数),
     CPU 是愚蠢的, 这种有无符号的定义应该由上层软件决定
-实模式/保护模式: [UNPLANED]
+实模式/保护模式: 采用最小通用两级特权模型 Supervisor / User, 语义见 2.10.
+    CPU 不定义操作系统或 syscall 编号; 特权机制只提供通用 CSR/trap/MMU 隔离能力.
+HALT: 永久停机, 拦截后续取指; 当前设计不因中断唤醒 HALT.
 
 [UNSTABLE] 以下为 不确定/不稳定 的设计思路:
  - BooterLoader: 负责初始化内存, 加载 BootLoader 和配置信息
- - 配置信息: 包含CPU总内存量, 重置向量指向地址, BootLoader 所处真机物理地址
- - BootLoader: 最大 4kb, 负责初始化时钟/块设备, 加载后续镜像, 并调整 NIP
+ - BootLoader: 使用本 ISA 汇编语言编写, 由汇编器编译为独立固件镜像; 各段总长度不超过 4kb,
+   负责初始化时钟/块设备, 加载后续镜像, 并调整 NIP
+
+---
+
+### 2.5 配置信息
+
+文档中的"真机"均指当前 Windows 主机.
+配置以固定偏移的裸二进制文件存放(小端序, 固定 2048 字节):
+
+| 偏移 | 大小 | 字段 | 说明 |
+|---|---|---|---|
+| `0x000` | 8 | `memory_size` | CPU 总内存量(字节), `uint64` |
+| `0x008` | 8 | `reset_vector` | 复位后 `NIP` 指向地址, 客户机物理字节地址, `uint64`, 8 字节对齐 |
+| `0x010` | 8 | `bootloader_load_address` | BootLoader 装入客户机内存的物理地址, `uint64`, 8 字节对齐 |
+| `0x018` | 8 | 保留 | 填 0 |
+| `0x020` | 1024 | `bootloader_path` | BootLoader 独立文件在真机(Windows)上的路径, UTF-8, NUL 结尾, 剩余补 0 |
+| `0x420` | 992 | 保留 | 填 0 |
+
+BooterLoader 使用约定:
+ - `memory_size` 需在当前允许的最大值内
+ - `reset_vector` 与 `bootloader_load_address` 需 8 字节对齐且位于内存范围内
+ - 读取 `bootloader_path` 指向的 Windows 独立文件作为 BootLoader 镜像(与磁盘无关)
+ - BootLoader 镜像按 2.6 镜像格式解析; 各段总长度不超过 4kb, 装入范围不得超过 `memory_size`
+ - 需有段起始于 `bootloader_load_address`, 且 `reset_vector` 位于某个已加载段内
+ - 将各段装入客户机内存(BSS 段清零), 并将 CPU 的 `NIP` 设为 `reset_vector` 后启动
+
+---
+
+### 2.6 镜像格式
+
+汇编器输出镜像容器(小端序), 包含头部、段表与已初始化段数据:
+
+头部(32 字节):
+| 偏移 | 大小 | 字段 |
+|---|---|---|
+| `0x00` | 8 | magic, 固定为 `"RWINDIMG"` |
+| `0x08` | 4 | version = 1 |
+| `0x0C` | 4 | segment_count |
+| `0x10` | 8 | entry_address |
+| `0x18` | 8 | 保留, 填 0 |
+
+段表项(每个 32 字节):
+| 偏移 | 大小 | 字段 |
+|---|---|---|
+| `0x00` | 8 | start_address, 客户机物理起始地址 |
+| `0x08` | 8 | length, 段字节长度 |
+| `0x10` | 8 | file_offset, 数据在文件中的偏移(BSS 段为 0) |
+| `0x18` | 4 | flags: R=1, W=2, X=4, BSS=8, OCCUPIES_FILE=16, USER=32 |
+| `0x1C` | 4 | 保留, 填 0 |
+
+段数据紧跟在段表之后按段表顺序存放; 已初始化段的数据负载按 8 字节对齐填充,
+不占文件的 BSS 段不写入数据.
+
+`USER=32` 表示该段映射为 MMU 用户可访问区域 (映射到 MMU 权限 USER=8);
+未设置该位的段仅 Supervisor 可访问.
+汇编器语法:
+ - `@[code]` 默认 RX; `@[code(user=true)]` 额外带 USER 标志
+ - `@[data(..., permission="...")]` 权限字符串可由 `r/w/x/u` 字母组合,
+   例如 `"urw"`、`"ux"`、`"urx"`; BSS (`init=false`) 仍要求读写位且可带 `u`.
+
+---
+
+### 2.7 MMIO 与设备
+
+MMIO 窗口起点 `0x10000000`, 每个设备窗口 `0x1000` 字节:
+ - 终端设备: `0x10000000`
+ - 时钟设备: `0x10001000`
+ - MMU 配置设备: `0x10002000`
+ - 中断控制器 `INTC`: `0x10003000`
+
+终端设备(主机侧通过 Terminal 抽象输出, 不使用 printf/串口直写):
+ - `0x00` TX: 写 64-bit, 低 8-bit 作为一个字符输出
+ - `0x08` STATUS: 读 64-bit, bit0 恒为 1(就绪)
+
+时钟(晶振)设备:
+| 偏移 | 寄存器 | 说明 |
+|---|---|---|
+| `0x00` | `FREQUENCY` | 读写, 晶振频率(Hz) |
+| `0x08` | `CONTROL` | 读写, bit0 启用; bit1 写 1 复位计数器(自清零); bit2 允许定时器中断(IRQ_ENABLE) |
+| `0x10` | `TICKS` | 只读, 启用后按主机单调时钟累计的 tick 数 |
+| `0x18` | `COMPARE` | 读写, 定时器比较值; 写入即武装一次 one-shot |
+
+定时器语义: 当计数器启用且 `CONTROL.IRQ_ENABLE=1` 且已武装且 `TICKS >= COMPARE` 时,
+设备向 INTC 的 TIMER 线产生一次边沿事件并解除武装; 多次触发需软件重新写 COMPARE 武装.
+`COMPARE` 基于主机单调时钟异步触发; 确定性测试可用 INTC 的 TRIGGER 寄存器.
+
+MMU 配置设备(供客户机软件登记保护区域):
+| 偏移 | 寄存器 | 说明 |
+|---|---|---|
+| `0x00` | `START` | 待登记区域起始地址 |
+| `0x08` | `LENGTH` | 待登记区域长度 |
+| `0x10` | `PERMISSIONS` | R=1, W=2, X=4, USER=8 |
+| `0x18` | `COMMAND` | 写 1 添加区域, 写 2 清空全部区域 |
+| `0x20` | `STATUS` | 0 成功, 1 参数无效, 2 区域表已满 |
+| `0x28` | `REGION_COUNT` | 只读, 当前已登记区域数 |
+
+中断控制器 `INTC` (中断线 0=Timer, 1=Disk, 2=Software; 低 3 位有效):
+| 偏移 | 寄存器 | 说明 |
+|---|---|---|
+| `0x00` | `PENDING` | 只读, 锁存的待处理中断线位图 |
+| `0x08` | `ENABLE` | 读写, 每条线独立屏蔽; 仅低 3 位有效 |
+| `0x10` | `CLEAR` | 只写, 写 1 清除对应 pending 位 (W1C); 读视为设备错误 |
+| `0x18` | `TRIGGER` | 只写, 写 1 置位对应 pending 位; 读视为设备错误 |
+
+INTC 读寄存器无任何副作用; CPU 进入中断不会自动清 pending, 必须由软件 W1C.
+固定优先级为线号越小越高 (Timer > Disk > Software).
+SSD 完成时先写回完成状态(release 序), 再向 Disk 线 (line 1) 发出边沿回调.
+
+CPU 的 64-bit 访存会先检查 MMIO 区域并分派给设备; 未映射或未对齐访问视为错误.
+MMIO 只能由 Supervisor 访问; User 访问 MMIO 窗口会触发 MMIO 异常向量(3).
+取指不允许来自 MMIO 窗口, 否则同样触发 MMIO 异常.
+所有 CPU 访存/设备异常都按 2.10 的异常向量/trap 规则处理.
+
+---
+
+### 2.8 MMU 与内存权限
+
+- 内存量由配置 `memory_size` 动态分配, 不再使用固定上限数组.
+- CPU 复位状态: 16 个寄存器全部清零, `NIP = reset_vector`, `is_halt = false`,
+  `STATUS = MODE(Supervisor) | PMODE(Supervisor)`, `IE = 0`, 其余 CSR 清零;
+  `MR` 只是普通具名寄存器, 复位为 0 不代表恒为 0; BootLoader 仅能在尚未改写 `MR` 前利用其初值,
+  之后任何程序都可以自由读写 `MR`.
+- 权限位: `R=1, W=2, X=4, USER=8`.
+- **Supervisor 态**:
+  - 未登记为受保护区域的内存默认可读写执行;
+  - 所有覆盖访问范围的区域都必须包含所需 R/W/X 位 (交集语义).
+- **User 态**:
+  - 未登记区域默认**无权限**;
+  - 访问范围必须被区域完整覆盖, 且每个覆盖该范围的区域都必须包含所需 R/W/X 位
+    和 `USER` 位; 任一重叠区域缺少权限或 USER 位即拒绝.
+- 段权限映射: IMAGE flags 的 R/W/X 映射到 MMU R/W/X; IMAGE `USER` 位映射到 MMU `USER` 位.
+- 取指要求 EXECUTE, 数据读要求 READ, 数据写要求 WRITE; 权限检查按当前 `STATUS.MODE` 选择.
+- 所有 CPU 访存/设备/非法指令错误不再直接 abort, 而是按 2.10 进入异常向量;
+  只有向量表读取失败/空向量等不可恢复情况进入 double fault 停机,
+  置 `is_fault = true`、`is_halt = true` 并记录 `fault` 与 `fault_address`,
+  诊断文本通过 Terminal 抽象输出.
+- BooterLoader 加载 BootLoader 各段时直接登记权限;
+  BootLoader 加载下一阶段各段后通过 MMU 配置设备 MMIO 登记对应段权限 (含 USER 位映射).
+
+---
+
+### 2.9 BootLoader 流程
+
+BootLoader 由本 ISA 汇编编写并由汇编器编译为独立固件镜像(段总长度 ≤4kb),
+默认链接在 `0x200` 并由配置中的 `reset_vector` 指向入口:
+
+1. 初始化栈寄存器与时钟 MMIO (`FREQUENCY`, `CONTROL`).
+2. 通过终端 MMIO 输出调试横幅.
+3. 读取 SSD 逻辑块 0 到头部缓冲区, 解析镜像头部 `segment_count`、`entry_address`
+   与段表.
+4. 遍历段表: BSS/不占文件段跳过数据复制, 但仍登记段权限; 对占文件段按 8 字节字从磁盘块复制到 `start_address`
+   (按需发起 `TRAP DISK READ_D` 并轮询状态字), 复制完成后通过 MMU 配置设备登记该段权限
+   (R/W/X 位来自 flags 低 3 位, IMAGE USER 位 bit5 映射为 MMU USER 位 bit3).
+5. 全部段加载完成后跳转到 `entry_address`.
+
+---
+
+### 2.10 系统控制、特权、异常与中断
+
+#### 2.10.1 命名与术语来源
+
+本节新增名称均按英文全称/体系结构通用术语命名, 不引入操作系统专属语义:
+
+| 名称 | 来源/全称 | 说明 |
+|---|---|---|
+| `CSR` | **Control and Status Register** | 通用体系结构术语(与 RISC-V CSR 概念同源), 访问 CPU 特殊寄存器 |
+| `CSR GET/SET/XCHG` | 普通英文 get/set/exchange | 读/写/原子交换 CSR |
+| `ERET` | **Exception Return** | 异常返回(与 ARM `ERET`、RISC-V `xRET` 同类控制流指令) |
+| `STATUS` | CPU 状态寄存器 | 位: `IE`=Interrupt Enable, `PIE`=Previous IE, `MODE`=当前特权, `PMODE`=Previous Mode |
+| `EPC` | **Exception Program Counter** | 异常/中断返回地址(通用体系结构术语) |
+| `CAUSE` | trap cause | 异常/中断原因(同 RISC-V `mcause/scause` 概念) |
+| `FAULT_ADDR` | fault address | 内存/MMIO 异常地址(同 ARM `FAR`/x86 `CR2` 概念) |
+| `VECTOR_BASE` | vector table base | 向量表基址 |
+| `SCRATCH` | generic scratch register | 通用暂存 CSR(同 RISC-V `sscratch` 概念); 不是专用内核寄存器, 由软件自行使用 |
+| `TRAP SOFT` | **Software Trap** | 通用显式软件陷阱, 不定义 syscall 编号 |
+| `INTC` | **Interrupt Controller** | 外部中断控制器外设 |
+| `PENDING/ENABLE/CLEAR/TRIGGER` | 普通英文 | pending 锁存/使能掩码/写 1 清除/软件触发 |
+
+#### 2.10.2 编码
+
+- `SYSTEM` kind = `0b0010`, 布局与 TRAP 类似:
+  - bit59~56: system op (`SYSTEM_CSR_GET=0`, `SYSTEM_CSR_SET=1`, `SYSTEM_CSR_XCHG=2`, `SYSTEM_ERET=3`)
+  - bit55~52: CSR 编号
+  - bit43~40: 寄存器操作数 `reg`
+  - 其余位(bit51~44, bit39~0)保留必须为 0; 非零视为非法指令异常
+- 汇编语法:
+  - `CSR GET, csr rd` -> `rd = CSR[csr]`
+  - `CSR SET, csr rs` -> `CSR[csr] = rs` (STATUS 按可写位掩码)
+  - `CSR XCHG, csr reg` -> 原子交换 `CSR[csr]` 与 `reg`
+  - `ERET` 无操作数; `TRAP SOFT` 无额外操作数.
+- CSR 编号: `STATUS=0`, `EPC=1`, `CAUSE=2`, `FAULT_ADDR=3`, `VECTOR_BASE=4`, `SCRATCH=5`.
+  其他编号非法; 非法编号/保留位非零/User 态执行 CSR 均触发非法指令异常(向量 1).
+
+#### 2.10.3 特权级与 STATUS
+
+- 特权级: `User=0`, `Supervisor=1`; 复位后 `MODE=Supervisor`, `PMODE=Supervisor`, `IE=0`, 其余 CSR 清零.
+- `STATUS` 位:
+  - bit0 `IE`: 全局中断使能(可写)
+  - bit1 `PIE`: trap 进入时保存的旧 IE(可写)
+  - bit2 `MODE`: 当前特权级(只读; 硬件维护)
+  - bit3 `PMODE`: trap 进入时保存的旧 MODE(可写; 供 `ERET` 恢复)
+  - 保留位读 0, 写忽略; `STATUS` 写入只影响 `{IE, PIE, PMODE}`.
+- `CSR GET/SET/XCHG` 与 `ERET` 仅 Supervisor 可执行; User 执行触发非法指令异常.
+- 其它 CSR (`EPC/CAUSE/FAULT_ADDR/VECTOR_BASE/SCRATCH`) 读写完整 64-bit.
+- 初入 User 的约定路径: Supervisor 设置 `EPC`, 令 `PMODE=0`/`PIE` 为期望 IE, 然后 `ERET`.
+
+#### 2.10.4 Trap 入口、返回与精确异常
+
+- 同步异常原因向量:
+
+| 向量 | CAUSE 含义 | FAULT_ADDR |
+|---|---|---|
+| 0 | 保留 | 0 |
+| 1 | 非法指令(非法编码/立即数/CSR/特权/User 执行 ERET 等) | 0 |
+| 2 | 内存访问异常(RAM 越界/MMU 拒绝) | 访问地址 |
+| 3 | MMIO 访问异常(设备错误/未映射/User 访问 MMIO/取指 MMIO) | 访问地址 |
+| 4 | 磁盘 trap 投递错误 | 0 |
+| 5 | `TRAP SOFT` 软件陷阱 | 0 |
+| 16 | Timer 中断(line 0) | 0 |
+| 17 | Disk 完成中断(line 1) | 0 |
+| 18 | Software 中断(line 2) | 0 |
+
+- `CAUSE` 布局: bit63=1 表示中断, 0 表示同步异常; bit7~0 为向量号; 其余位 0.
+- 进入 trap 的硬件动作:
+  1. `EPC` = 同步异常时的出错指令地址(取指异常时为取指地址), 或中断时的下一条待执行指令地址;
+  2. `CAUSE` = 编码后的向量; `FAULT_ADDR` = 上表地址(其他及中断写 0);
+  3. `PIE = IE`, `PMODE = MODE`, `IE = 0`, `MODE = Supervisor`;
+  4. 从 `VECTOR_BASE + vector*8` 读取 8 字节小端 handler 地址并写入 `NIP`.
+- 向量表读取规则: 必须位于 RAM 且 Supervisor 具有 READ 权限; 不经过 MMIO.
+  地址越界/无读权限/项值为 0, 或 handler 地址落在 RAM 外/MMIO 窗口/无 Supervisor EXECUTE 权限,
+  视为无可用向量, 进入 **double fault**:
+  停机并置 `is_fault/is_halt`, 记录 `fault=CPU_FAULT_TRAP_VECTOR`
+  (读向量失败时 `fault_address` 为向量项地址, handler 不可执行时为 handler 地址),
+  并通过 Terminal 抽象输出诊断.
+- 精确异常: 指令在提交架构状态前完成所有检查; 异常发生时该指令不留下部分寄存器/内存修改
+  (`TRAP SOFT` 的 EPC 指向 TRAP 指令自身, 软件需 `EPC += 8` 才跳过).
+- 中断在指令边界(取下一条指令前)采样: 仅当 `STATUS.IE=1` 且 INTC `pending & enable` 有对应线,
+  选择最低线号对应的向量; CPU 不自动清 pending.
+  指令执行中产生的同步异常优先于待处理中断.
+- 硬件不自动压栈、不自动切换栈; 硬件仅维护一份 trap CSR 状态. 嵌套需软件在重新开中断前
+  自行保存/恢复 trap CSR 状态与全部通用寄存器 (trap frame ABI 由软件/上层定义).
+  常用换栈方式: `CSR XCHG, SCRATCH TPR` (需先从 User 进入 Supervisor 后由 stub 执行).
+- `ERET` 原子执行: `NIP = EPC`, `IE = PIE`, `MODE = PMODE`; `PIE`/`PMODE` 本身保持不变.
+  `ERET` 后的下一条边界重新采样中断.
+- `HALT` 永久停止 CPU, 不因中断唤醒.
+
+#### 2.10.5 中断与设备交互
+
+- INTC 寄存器语义见 2.7: 读取无副作用; 边沿事件置 pending 锁存位; 软件通过 CLEAR 写 1 清除;
+  CPU 进入中断不清 pending; TRIGGER 可软件置位任意线(用于测试/软件中断);
+  `ENABLE` 与 `STATUS.IE` 是两层显式屏蔽; 固定优先级为线号小者优先.
+- Timer 线可来自时钟 `COMPARE` one-shot 事件; Disk 线来自 SSD 完成回调
+  (先写完成状态, 再置 pending); Software 线可用于纯软件触发.
 

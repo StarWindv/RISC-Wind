@@ -1,37 +1,40 @@
 #ifndef BOOT_H
 #define BOOT_H
 
-#include <stdlib.h>
+#include <stdint.h>
 #include <stdbool.h>
+#include "./cpu.h"
 
+#define BOOT_CONFIG_SIZE 2048U
+#define BOOTLOADER_MAX_SIZE 4096U
+#define BOOTLOADER_PATH_CAPACITY 1024U
 
-struct Booter;
-typedef struct Booter Booter_t;
-
-
-struct BooterLoader {  // 不是 BootLoader, 它是负责拉起 Booter 的, 相当于真机的硅片
-    bool     is_inited   ;
-    char*    config_path ;
+enum BootConfigOffset {
+    BOOT_CONFIG_OFFSET_MEMORY_SIZE = 0x000,
+    BOOT_CONFIG_OFFSET_RESET_VECTOR = 0x008,
+    BOOT_CONFIG_OFFSET_BOOTLOADER_LOAD_ADDRESS = 0x010,
+    BOOT_CONFIG_OFFSET_RESERVED = 0x018,
+    BOOT_CONFIG_OFFSET_BOOTLOADER_PATH = 0x020,
+    BOOT_CONFIG_OFFSET_BOOTLOADER_PATH_END = 0x420,
 };
 
+struct BootConfig {
+    uint64_t memory_size;
+    uint64_t reset_vector;
+    uint64_t bootloader_load_address;
+    char bootloader_path[BOOTLOADER_PATH_CAPACITY];
+};
+typedef struct BootConfig BootConfig_t;
 
-/*
-[ 复位后指向地址 ] [ 分配内存量 ] [  ]
+struct BooterLoader {
+    bool is_inited;
+    const char *config_path;
+    BootConfig_t config;
+};
+typedef struct BooterLoader BooterLoader_t;
 
+bool booter_load_config(const char *config_path, BootConfig_t *config);
+bool booter_init(BooterLoader_t *loader, const char *config_path);
+CPU_t *booter_boot(BooterLoader_t *loader);
 
-
-*/
-
-
-static inline void load_config(BooterLoader* bl) {
-    FILE *fp = open(bl->config_path, "r");
-    if (fp == NULL) {
-        perror("[BooterLoader] ");
-        return 1;
-    }
-
-}
-
-
-#endif // !BOOT_H
-
+#endif

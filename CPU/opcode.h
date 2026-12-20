@@ -33,7 +33,8 @@ enum BaseOp {  // 4-bit
     COPY  = 0b0110,
     JMP   = 0b0111,
     JZ    = 0b1000,
-    JNZ   = 0b1001
+    JNZ   = 0b1001,
+    ASTR  = 0b1010
 };
 
 
@@ -51,7 +52,16 @@ enum ALU_S {
 
 
 enum TRAP {
-    DISK = 0b0000;
+    DISK = 0b0000,
+    SOFT = 0b0001,
+};
+
+
+enum SystemOp {
+    SYSTEM_CSR_GET  = 0b0000,
+    SYSTEM_CSR_SET  = 0b0001,
+    SYSTEM_CSR_XCHG = 0b0010,
+    SYSTEM_ERET     = 0b0011,
 };
 
 

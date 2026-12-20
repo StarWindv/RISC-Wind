@@ -1,0 +1,43 @@
+#ifndef SYSTEM_H
+#define SYSTEM_H
+
+#include <stdint.h>
+
+/* Privilege modes stored in STATUS.MODE / STATUS.PMODE */
+#define CPU_MODE_USER 0U
+#define CPU_MODE_SUPERVISOR 1U
+
+/* STATUS register bits (see arch-guide.md: 系统控制与特权) */
+#define CPU_STATUS_IE (1ULL << 0)
+#define CPU_STATUS_PIE (1ULL << 1)
+#define CPU_STATUS_MODE (1ULL << 2)
+#define CPU_STATUS_PMODE (1ULL << 3)
+#define CPU_STATUS_WRITABLE_MASK (CPU_STATUS_IE | CPU_STATUS_PIE | CPU_STATUS_PMODE)
+
+enum CPUCSRIndex {
+    CPU_CSR_STATUS = 0,
+    CPU_CSR_EPC = 1,
+    CPU_CSR_CAUSE = 2,
+    CPU_CSR_FAULT_ADDR = 3,
+    CPU_CSR_VECTOR_BASE = 4,
+    CPU_CSR_SCRATCH = 5,
+    CPU_CSR_COUNT = 6,
+};
+
+enum CPUTrapVector {
+    CPU_VECTOR_RESERVED = 0,
+    CPU_VECTOR_ILLEGAL_INSTRUCTION = 1,
+    CPU_VECTOR_MEMORY_ACCESS = 2,
+    CPU_VECTOR_MMIO = 3,
+    CPU_VECTOR_DISK = 4,
+    CPU_VECTOR_SOFTWARE_TRAP = 5,
+    CPU_VECTOR_INTERRUPT_BASE = 16,
+    CPU_VECTOR_TIMER_INTERRUPT = 16,
+    CPU_VECTOR_DISK_INTERRUPT = 17,
+    CPU_VECTOR_SOFTWARE_INTERRUPT = 18,
+};
+
+#define CPU_CAUSE_INTERRUPT (1ULL << 63)
+#define CPU_CAUSE_VECTOR_MASK 0xFFULL
+
+#endif

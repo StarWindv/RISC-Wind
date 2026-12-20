@@ -35,7 +35,15 @@
 #define TRAP_GET_RS2(w)      GET(w, IDX_5)
 
 #define INST_GET_IMMLEN(w)   GET(w, IDX_6)
-#define INST_GET_IMM(w)        ((w)        & 0xFFFFFFFFFULL)   // 36-bit
+#define INST_GET_IMM_TAG(w)  (((w) >> 32) & 0xF)
+#define INST_GET_IMM(w)      ((w) & 0xFFFFFFFFULL)
+
+#define IMM_TAG_ALU_HAS_IMMEDIATE 0x8U
+#define IMM_TAG_ALU_IMMEDIATE_S2  0x4U
+#define IMM_TAG_JUMP_REGISTER     0x8U
+#define IMM_TAG_JUMP_BACKWARD     0x4U
+
+#define MK_IMM(tag_, value_) ((((uint64_t)(tag_) & 0xF) << 32) | ((uint64_t)(value_) & 0xFFFFFFFFULL))
 
 
 #define MK_INST(kind_, alu_, op_, s1_, s2_, rd_, immlen_, imm_)    \
@@ -57,12 +65,20 @@
      (((uint64_t)(rs1_)     & 0xF) << IDX_4) |               \
      (((uint64_t)(rs2_)     & 0xF) << IDX_5))
 
+#define SYSTEM_GET_OP(w)     GET(w, IDX_1)
+#define SYSTEM_GET_CSR(w)    GET(w, IDX_2)
+#define SYSTEM_GET_REG(w)    GET(w, IDX_5)
+#define SYSTEM_VALID_MASK    ((0xFULL << IDX_0) | (0xFULL << IDX_1) | (0xFULL << IDX_2) | (0xFULL << IDX_5))
+
+#define MK_SYSTEM(op_, csr_, reg_)                               \
+    ((((uint64_t)SYSTEM & 0xFULL) << IDX_0) |                    \
+     (((uint64_t)(op_)  & 0xFULL) << IDX_1) |                    \
+     (((uint64_t)(csr_) & 0xFULL) << IDX_2) |                    \
+     (((uint64_t)(reg_) & 0xFULL) << IDX_5))
+
 
 struct Inst;
 typedef struct Inst Inst_t;
-
-struct InstKind;
-typedef struct InstKind InstKind_t;
 
 
 /*
@@ -80,13 +96,15 @@ struct Inst {  // 4 * 7 + 36 = 64-bit
     uint64_t   s2    : 4 ;
     uint64_t   rd    : 4 ;
 
-    // 2^15 = 32768
-    // 最多可以容纳 32768-bit 长的立即数
+    // immlen 为位数指数: 立即数位宽 = 2^immlen 位
+    // 例如 immlen = 2 表示 4-bit 位宽, 最大值为 0b1111
+    // imm 字段 36-bit: 高 4-bit (bit35~32) 为指示位(imm tag), 低 32-bit 为立即数值
+    // 立即数值最多 32-bit, 因此当前 immlen 只允许 0~5
     // "STRAI 3, 16 address"
     // 表示向 address 内存入一个长度在 2^3-bit 内
     // 值为 16 的立即数
     uint64_t immlen : 4 ;
-    uint64_t   imm  : 36;  // MAX = 687_1947_6735
+    uint64_t   imm  : 36;
 };
 _Static_assert(sizeof(struct Inst) == 8, "Inst must be 8 bytes");
 
@@ -110,8 +128,9 @@ _Static_assert(sizeof(struct Inst) == 8, "Inst must be 8 bytes");
 
 
 enum InstKind {
-    NORMAL = 0b0000;
-    TRAP   = 0b0001;
+    NORMAL = 0b0000,
+    TRAP   = 0b0001,
+    SYSTEM = 0b0010,
 };
 
 
