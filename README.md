@@ -133,6 +133,10 @@ emulator.exe <config.bin> [--disk <ssd.img>] [--max-steps <n>]
   -> 按段表装载、清零 BSS、登记 MMU 权限，并跳转到镜像入口
 ```
 
+BootLoader 跳转到镜像入口时不会修改 `STATUS`，因此下一阶段程序默认仍在 **Supervisor 态**
+（通常作为内核/加载器运行）。`@[code(user=true)]` 等镜像 `USER` 标志只设置 MMU 权限，不会改变
+CPU 当前特权级；如果要运行 User 态程序，由内核设置 `EPC`、`STATUS.PMODE=0` 后执行 `ERET` 切换。
+
 ### 1. 生成 BootLoader 镜像
 
 ```powershell
@@ -260,7 +264,19 @@ SADD TPR, 8 TPR     // 释放
 | `0x10002000` | MMU 配置 | `+0x00 START`、`+0x08 LENGTH`、`+0x10 PERMISSIONS`、`+0x18 COMMAND`、`+0x20 STATUS`、`+0x28 REGION_COUNT` |
 | `0x10003000` | 中断控制器 `INTC` | `+0x00 PENDING`、`+0x08 ENABLE`、`+0x10 CLEAR`、`+0x18 TRIGGER` |
 
-- **特权级**：Supervisor 与 User；复位后为 Supervisor。MMIO 只允许 Supervisor 访问。
+- **特权级**：Supervisor 与 User；复位后为 Supervisor，BootLoader 拉起下一阶段后也仍为 Supervisor。
+  `STATUS.MODE` 只会被 trap（自动切到 Supervisor）和 `ERET`（恢复为 `STATUS.PMODE`）改变；
+  镜像段的 `USER` 标志只是 MMU 权限位，不是运行模式选择位。MMIO 只允许 Supervisor 访问。
+- **进入 User 态**：内核设置用户代码/数据/栈的 MMU 区域（带 `USER` 权限）、异常向量表、`EPC=用户入口`、
+  `STATUS.PMODE=0`、`PIE=期望的 IE`，然后执行 `ERET`；用户程序通过 `TRAP SOFT`、异常或中断 trap
+  自动回到 Supervisor，由内核保存/恢复上下文并调度。硬件进入 trap 时不会自动压栈或切换栈，
+  通用寄存器和 trap frame 由软件保存。
+- **硬件 MMU 范围**：当前硬件是一个**物理地址区间权限检查器（类似 MPU）**：访存/取指直接使用物理地址，
+  硬件检查已登记区间的 R/W/X/USER 权限，但没有页表基址寄存器、TLB、页表遍历和缺页异常。
+  因此当前内核只能做物理区间划分/权限切换，不能透明提供按进程的虚拟地址空间。
+  标准分页系统中的分工是：硬件负责每次访存的地址翻译与权限检查（TLB 命中/页表遍历）并产生缺页异常；
+  内核负责虚拟地址空间布局、物理页分配、建立/修改页表、缺页异常处理和切换页表基址。
+  若要支持真正的虚拟内存，需要先扩展硬件 MMU，再在内核实现页表管理，而不是把逐次访存翻译放进内核或系统调用。
 - **CSR**：`STATUS=0`、`EPC=1`、`CAUSE=2`、`FAULT_ADDR=3`、`VECTOR_BASE=4`、`SCRATCH=5`。
 - **异常向量**：`1` 非法指令、`2` 内存访问异常、`3` MMIO 异常、`4` 磁盘错误、`5` `TRAP SOFT`；
   中断向量为 `16` Timer、`17` Disk、`18` Software。
@@ -279,11 +295,15 @@ MMU 权限、BootLoader 细节和异常/中断语义见 [`arch-guide.md`](arch-g
   字节数组需要按对齐字读取后用移位和掩码提取，或直接使用 `wind_io.asm` 的 `wind_puts`。
 - **MMIO 设备**：所有 MMIO 访问都是 64-bit 对齐，并且只允许 Supervisor 访问；
   时钟、MMU 配置和中断控制器见上方内存映射表及 `arch-guide.md` 2.7 节。
+- **User 态输出限制**：User 态访问任何 MMIO（包括终端 `0x10000000`）都会触发 MMIO 异常（向量 3）。
+  `Lib/wind_io.asm` 的函数直接写终端 MMIO，只能用于 Supervisor 态（内核或独立 Supervisor 程序）；
+  User 态程序必须通过 `TRAP SOFT` 等 trap 请求内核代为输出，系统调用约定由内核自行定义。
 - **持久化 I/O**：SSD 以 4096 字节块为单位，通过 `TRAP DISK` 异步读写（BootLoader 就是其示例）；
   当前没有文件系统和键盘输入设备，输入可来自内存数据、BootLoader 预置区域或 SSD 块。
 
 完整说明与全部示例见 [`Lib/wind_io.md`](Lib/wind_io.md)。该文档同时列出 `Lib/wind_io.asm` 的
-`wind_putc`、`wind_puts`、`wind_puthex64`、`wind_putdec` 四个函数的参数、寄存器和栈使用约定。
+`wind_putc`、`wind_puts`、`wind_puthex64`、`wind_putdec` 四个函数的参数、寄存器和栈使用约定，
+并详细说明特权级切换、硬件 MMU 范围以及 User 态输出限制。
 
 ### 方式一：WindAssembly 汇编
 
@@ -367,7 +387,7 @@ SECTIONS {
 |---|---|
 | [`arch-guide.md`](arch-guide.md) | 架构与指令集权威规范：编码、寄存器、系统 CSR/异常/中断、MMIO、镜像格式 |
 | [`Assembler/pseudo_inst.md`](Assembler/pseudo_inst.md) | WindAssembly 汇编语法、伪指令、宏、数据段、可重定位目标与链接 |
-| [`Lib/wind_io.md`](Lib/wind_io.md) | 终端 MMIO、内存/MMIO 读写规则、汇编 I/O 库 API 及 C 调用示例 |
+| [`Lib/wind_io.md`](Lib/wind_io.md) | 终端 MMIO、内存/MMIO 读写规则、汇编 I/O 库 API、C 调用示例、特权级切换与输出限制 |
 | [`Compiler/abi.md`](Compiler/abi.md) | C ABI、调用约定、栈布局、编译器流水线、支持范围与限制 |
 | [`Compiler/llvm/README.md`](Compiler/llvm/README.md) | LLVM 18 out-of-tree 后端的构建、选项、实现结构与使用示例 |
 | [`Examples/fib30.asm`](Examples/fib30.asm) | 手写 WindAssembly 递归 `fib(30)` 示例 |

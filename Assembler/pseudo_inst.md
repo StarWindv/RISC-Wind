@@ -60,6 +60,9 @@ app_entry:
     HALT
 ```
 
+`user=true` 只是把该段标记为 MMU 中 User 可访问的区域，**不会改变 CPU 当前特权级**；
+BootLoader 加载镜像后仍以 Supervisor 态跳转到入口，进入 User 态需要内核通过 `ERET` 切换。
+
 ### `@[data]` 和 `@[data(...)]`
 
 切换到数据段：
@@ -82,6 +85,7 @@ buffer: @[byte(1)] 0, 0, 0, 0
 
 `@[data]` 等价于 `init=true, permission="rw"`。BSS 段（`init=false`）的权限必须包含读写位 `rw`，
 可以附加 `u`，不能只给只读或执行权限。
+`permission` 中的 `u` 同样是 MMU 的 USER 权限位，不是 CPU 运行模式选择位。
 
 ### `@[set_locate(target=地址)]`
 

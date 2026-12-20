@@ -11,6 +11,11 @@
 // LR, callee-saved registers NR8/NR9/NRA/BPR and TPR are preserved. All other
 // caller-saved registers (including MR) may be clobbered as documented below.
 //
+// Privilege requirement: these routines write the terminal MMIO window
+// directly, which is Supervisor-only. User-mode programs must request output
+// through a kernel trap/syscall handler (for example TRAP SOFT) instead of
+// calling these routines directly.
+//
 // Function summary:
 //   wind_putc     (NR1 = character)          writes low 8 bits to terminal TX
 //   wind_puts     (NR1 = byte pointer)       writes NUL-terminated byte string

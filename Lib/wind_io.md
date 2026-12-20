@@ -17,6 +17,11 @@
 终端是 **只写输出设备**：没有接收寄存器，读 `TX` 会得到设备错误。CPU 对 MMIO 只支持 64-bit
 对齐访存，因此必须用 `STR`/`STRAI` 进行 64-bit 写入。
 
+> **权限限制**：终端 MMIO 只允许 Supervisor 访问。User 态写 `0x10000000` 会触发 MMIO 异常（向量 3）；
+> User 程序不能直接使用本文的终端输出，必须通过 `TRAP SOFT` 等 trap 请求内核代为输出。
+> 下面所有终端输出示例以及 `wind_io.asm` 中的函数都假定当前运行在 **Supervisor 态**
+> （独立 Supervisor 程序、内核或内核的系统调用处理代码）。
+
 不依赖 `MR` 初值的最简写法：
 
 ```asm
@@ -162,6 +167,9 @@ CPU 没有文件系统；外部持久存储通过 SSD 块设备完成：
 `Lib/wind_io.asm` 提供四个基于终端 MMIO 的叶子函数，遵循 RISC-Wind C ABI：
 参数放在 `NR1`，通过 `LR` 返回，保留 `NR8/NR9/NRA/BPR`，不会破坏调用者的 `TPR`（`wind_putdec` 临时使用栈后会恢复）。
 它内部已经包含 `wind_macros.asm`，无需重复引入。
+
+这些函数直接写终端 MMIO，因此只能在 **Supervisor 态** 使用；在 User 态直接调用会因访问 MMIO
+触发 MMIO 异常（向量 3）。内核可以在自己的系统调用处理路径里复用这些函数为用户程序输出。
 
 ### 引入方式
 
@@ -313,4 +321,119 @@ A
 - C 编译器负责按 ABI 把参数放进 `NR1` 并通过 `LR` 调用，库函数负责保留 `NR8/NR9/NRA/BPR` 和 `TPR`；
 - `wind_putdec` 会使用 160 字节栈空间，`--start entry` 生成的 `_start` 会先把 `TPR` 设为默认栈顶 `0x1F000`；
   如果 C 入口不是由 `--start` 包装调用，需要自行先初始化 `TPR`；
-- `wind_io.asm` 本身不依赖 C 运行库，也不需要浮点或可变参数，因此可以作为可重定位目标直接与 C 代码链接。
+- `wind_io.asm` 本身不依赖 C 运行库，也不需要浮点或可变参数，因此可以作为可重定位目标直接与 C 代码链接；
+- 上面的 C 示例是 Supervisor 程序，可以直接输出终端。如果把它作为 User 态程序运行，不能直接调用
+  `wind_io.asm`，需要内核通过 trap/系统调用代为输出。
+
+## 7. 权限切换、硬件 MMU 范围与输出限制
+
+### 7.1 BootLoader 交接后的默认特权级
+
+- CPU 复位状态是 `STATUS.MODE = Supervisor`、`PMODE = Supervisor`。
+- `BootLoader/bootloader.asm` 只负责装载镜像、登记段权限并跳转到 `entry_address`，不会写 `CSR`，
+  也不会执行 `ERET`。因此 BootLoader 拉起的下一阶段程序**始终以 Supervisor 态开始**，通常是内核或加载器。
+- 镜像段的 `USER` 标志（`@[code(user=true)]`、`@[data(..., permission="urw")]`）只映射为 MMU 的
+  `USER` 权限位，**不改变 CPU 当前特权级**。Supervisor 访问已登记区域只检查 R/W/X；User 访问才要求
+  区域带 `USER` 且具有所需权限。
+- 当前 `RWINDIMG` 头部只有 `entry_address`，没有“入口运行模式”字段；由内核决定何时启动用户程序。
+
+### 7.2 进入 User 态与返回内核
+
+特权级是 `STATUS.MODE` 的一个 bit，硬件只在两处改变它：
+
+1. 进入 trap：`PIE=IE`、`PMODE=MODE`、`IE=0`、`MODE=Supervisor`，并跳转到异常/中断向量；
+2. 执行 `ERET`：`NIP=EPC`、`IE=PIE`、`MODE=PMODE`。
+
+因此内核要启动用户程序时，需要自己准备好运行环境并执行 `ERET`：
+
+```asm
+// 当前为 Supervisor；NR1 = user_entry, NR2 = user_sp, NR3 = kernel_stack_top
+// 前提：用户代码/数据/栈区域已登记为带 USER 权限，异常向量表已设置
+CSR SET, EPC NR1
+CSR SET, SCRATCH NR3       // 保存内核栈顶，供下次 trap 入口换栈
+COPY NR2 TPR               // 用户栈指针
+SSUB NR4, NR4 NR4
+SADD 2, NR4 NR4            // PIE=1, PMODE=0(User), IE=0
+CSR SET, STATUS NR4
+ERET                       // NIP=user_entry, MODE=User, IE=PIE=1
+```
+
+`STATUS` 可写位只有 `{IE, PIE, PMODE}`，`MODE` 由硬件维护。若用户程序不应被中断抢占，
+把 `PIE` 设为 0 即可。
+
+从 User 返回内核只能通过 trap：
+
+- `TRAP SOFT`（向量 5，软件陷阱/系统调用）；
+- 非法指令（1）、内存/MMU 异常（2）、MMIO 异常（3）、磁盘错误（4）；
+- 外部中断（Timer 16、Disk 17、Software 18）。
+
+进入 trap 时硬件只保存 CSR（`EPC`/`CAUSE`/`FAULT_ADDR`/`STATUS`）并跳到向量 handler，
+**不会自动压栈、不会切换栈、也不会保存通用寄存器**。内核需要自己完成：
+
+1. 在 trap 入口用 `CSR XCHG, SCRATCH TPR` 把 `TPR`（用户栈）与 `SCRATCH`（内核栈顶）交换，
+   切到内核栈；然后逐个把用户通用寄存器保存到 trap frame；
+2. 处理异常/中断/系统调用后，选择要恢复的进程；
+3. 恢复目标进程的上下文，把它的用户栈放回 `SCRATCH`、内核栈顶放回 `TPR`，再 `CSR XCHG, SCRATCH TPR`
+   还原用户 `TPR` / 内核 `SCRATCH`，设置 `EPC` 与 `STATUS`（`PMODE=0`），最后 `ERET`。
+
+`EPC` 的语义需要注意：
+
+- 中断的 `EPC` 是下一条待执行指令地址，`ERET` 可直接恢复；
+- 同步异常（含 `TRAP SOFT`）的 `EPC` 指向出错/陷阱指令本身，系统调用返回前通常需要把保存的
+  `EPC += 8` 才能跳过 `TRAP SOFT`、继续执行下一条指令。
+
+单核时间调度建立在同一机制上：时钟设备通过 INTC Timer 线产生中断，内核在中断 handler 中保存当前
+用户上下文、清除 pending 并重新武装定时器、选择下一个可运行进程，再恢复其上下文并 `ERET` 回用户态。
+
+### 7.3 硬件 MMU 的职责范围（当前实现与标准分页 MMU 的区别）
+
+当前 RISC-Wind 硬件提供的是一个**基于物理区间的权限检查器（类似 MPU）**：
+
+- 访存和取指直接使用物理地址；
+- CPU 在访存前检查地址范围是否落在已登记区间内，以及 R/W/X/USER 权限是否满足；
+- 区间表通过 MMU 配置 MMIO 设备（Supervisor-only）添加或清空，最多 64 个区间；
+- 硬件没有页表基址寄存器、TLB、页表遍历器，也没有单独的缺页异常；权限拒绝统一进入内存访问异常（向量 2）。
+
+因此，**当前硬件上不能透明实现按页映射的虚拟内存**。内核不能代替硬件在每次访存时翻译地址；
+如果把地址翻译做成系统调用或纯软件模拟，每次访存都要陷入内核，性能不可接受。当前内核能利用的是：
+
+- 给用户代码、数据、栈分配物理区间并设置 `USER` 权限；
+- 通过 MMU 配置设备在进程/任务切换时调整区间权限；
+- 多个用户进程需使用不重叠的物理区域，或者由内核做加载/重定位。
+
+标准分页 MMU 架构中硬件与内核的分工如下：
+
+| 角色 | 负责内容 |
+|---|---|
+| 硬件 MMU | 每次取指/load/store 进行虚拟地址到物理地址翻译（TLB 命中为快速路径，TLB miss 时硬件页表遍历；采用软件管理 TLB 时则触发 refill 异常）、权限检查（R/W/X/U）、维护 Accessed/Dirty、翻译或权限失败产生缺页异常；上下文切换后使用内核写入的页表基址寄存器 |
+| 内核 | 决定虚拟地址空间布局、分配物理页、建立/修改/销毁页表项、处理缺页异常（按需分页、COW、非法访问终止等）、进程切换时切换页表基址寄存器、按需刷新 TLB；内核代码与映射保持 Supervisor-only |
+
+若要让 RISC-Wind 支持真正的虚拟内存/分页，需要先在**硬件**上扩展分页 MMU 能力，例如：
+
+- 增加页表基址 CSR（Supervisor-only，类似 SATP/TTBR0）；
+- 定义页大小与多级页表格式、PTE 位（Valid/R/W/X/User/Accessed/Dirty 等）；
+- 加入 TLB 与硬件页表遍历，或在 TLB miss/缺页时进入 Supervisor 的 refill/fault handler；
+- 增加缺页异常原因/虚拟地址报告（可复用 `FAULT_ADDR` 并扩展 `CAUSE` 或新增向量）以及 TLB 刷新指令或 CSR；
+- 再由内核实现页表管理、缺页处理和地址空间切换。
+
+在此之前，本文档把当前 MMU 称为“基础物理区间权限检查 MMU”，而不是完整的虚拟内存 MMU；
+不能把逐次访存翻译归给内核或系统调用。
+
+### 7.4 终端/MMIO 限制总结
+
+| 项目 | Supervisor | User |
+|---|---|---|
+| 终端 `TX` 输出（`0x10000000`） | 允许 | **拒绝**，触发 MMIO 异常（向量 3） |
+| 其他 MMIO（时钟/MMU/INTC） | 允许 | **拒绝**，触发 MMIO 异常 |
+| `CSR GET/SET/XCHG`、`ERET` | 允许 | **非法指令异常**（向量 1） |
+| 访问带 `USER` 且权限匹配的 RAM | 允许 | 允许 |
+| 访问未带 `USER` 的 RAM 区域 | 允许（按 R/W/X） | **拒绝**，内存访问异常（向量 2） |
+| 使用 `wind_io.asm` 直接输出 | 可直接使用 | 不能直接使用，需经内核 trap/syscall 代为输出 |
+
+其他限制：
+
+- 终端只提供输出（`TX`/`STATUS`），没有输入寄存器；
+- MMIO 必须 64-bit 对齐访问，终端只使用写入值的低 8-bit；
+- 当前系统没有实现内核、`VECTOR_BASE` 初始化、系统调用编号约定和进程调度器；
+  现有示例程序都直接以 Supervisor 态运行，后续内核可基于上述 `ERET`/trap/上下文保存机制实现
+  User 态程序启动与时间调度。
