@@ -34,8 +34,8 @@ ISA、指令编码与系统机制的精确定义见 [`arch-guide.md`](arch-guide
 | `Linker/` | `windld` 链接器与 linker script 解析器 |
 | `Image/` | `RWINDIMG` 镜像与 `RWINDOBJ` 目标文件格式定义 |
 | `BootLoader/` | 汇编版 BootLoader 及其端到端测试 |
-| `Lib/` | 常用汇编宏库 `wind_macros.asm` |
-| `Examples/` | 手写汇编与 C 语言示例（`fib30.asm`、`fib30.c`） |
+| `Lib/` | 常用汇编宏库 `wind_macros.asm` 与终端 I/O 库 `wind_io.asm` |
+| `Examples/` | 手写汇编与 C 语言示例（`fib30.asm`、`fib30.c`、`io_demo.c`） |
 | `Compiler/` | C ABI 文档与旧栈机式后端 `windllc` |
 | `Compiler/llvm/` | LLVM 18 out-of-tree 目标后端 `windllc-llvm` |
 | `arch-guide.md` | 权威架构与指令集文档 |
@@ -117,6 +117,9 @@ build\windasm.exe hello.asm -o .temp\hello.img -e _start
 `@[set_locate(target=...)]` 指定当前段在物理内存中的位置；一个程序可以包含多个代码/数据段。
 
 更完整的 WindAssembly 语法（段权限、数据定义、宏、`LET` 变量、`ADDR`、可重定位目标与链接）见 [`Assembler/pseudo_inst.md`](Assembler/pseudo_inst.md)。
+
+如果需要输出字符串、十六进制或十进制数字，可以直接使用随附的 [`Lib/wind_io.asm`](Lib/wind_io.asm)，
+不必手写终端 MMIO 细节，见 [`Lib/wind_io.md`](Lib/wind_io.md)。
 
 ## 在完整模拟器上运行程序
 
@@ -268,6 +271,20 @@ MMU 权限、BootLoader 细节和异常/中断语义见 [`arch-guide.md`](arch-g
 
 ## 为 RISC-Wind 编写程序
 
+### 终端输出、内存与 MMIO I/O
+
+- **终端输出**：向 MMIO 地址 `0x10000000`（`TX`）写入 64-bit 值，终端把低 8 位作为字符输出；
+  `0x10000008`（`STATUS`）bit0 恒为 1。终端只写，没有输入寄存器。
+- **内存读写**：使用 `LOAD` / `STR` / `STRAI` 等指令，64-bit 小端、8 字节对齐；
+  字节数组需要按对齐字读取后用移位和掩码提取，或直接使用 `wind_io.asm` 的 `wind_puts`。
+- **MMIO 设备**：所有 MMIO 访问都是 64-bit 对齐，并且只允许 Supervisor 访问；
+  时钟、MMU 配置和中断控制器见上方内存映射表及 `arch-guide.md` 2.7 节。
+- **持久化 I/O**：SSD 以 4096 字节块为单位，通过 `TRAP DISK` 异步读写（BootLoader 就是其示例）；
+  当前没有文件系统和键盘输入设备，输入可来自内存数据、BootLoader 预置区域或 SSD 块。
+
+完整说明与全部示例见 [`Lib/wind_io.md`](Lib/wind_io.md)。该文档同时列出 `Lib/wind_io.asm` 的
+`wind_putc`、`wind_puts`、`wind_puthex64`、`wind_putdec` 四个函数的参数、寄存器和栈使用约定。
+
 ### 方式一：WindAssembly 汇编
 
 适合底层控制、启动代码、实验指令与系统机制。汇编流程：
@@ -286,7 +303,7 @@ WindAssembly 支持：
 - `windasm -c` 生成 `RWINDOBJ`，配合 `windld` 做多模块链接。
 
 详细语法见 [`Assembler/pseudo_inst.md`](Assembler/pseudo_inst.md)。常用宏（乘法、除法、算术右移等）
-见 `Lib/wind_macros.asm`，手写递归示例见 `Examples/fib30.asm`。
+见 `Lib/wind_macros.asm`，终端输出函数见 `Lib/wind_io.asm`，手写递归示例见 `Examples/fib30.asm`。
 
 ### 方式二：C 语言 + LLVM 18 后端
 
@@ -350,7 +367,9 @@ SECTIONS {
 |---|---|
 | [`arch-guide.md`](arch-guide.md) | 架构与指令集权威规范：编码、寄存器、系统 CSR/异常/中断、MMIO、镜像格式 |
 | [`Assembler/pseudo_inst.md`](Assembler/pseudo_inst.md) | WindAssembly 汇编语法、伪指令、宏、数据段、可重定位目标与链接 |
+| [`Lib/wind_io.md`](Lib/wind_io.md) | 终端 MMIO、内存/MMIO 读写规则、汇编 I/O 库 API 及 C 调用示例 |
 | [`Compiler/abi.md`](Compiler/abi.md) | C ABI、调用约定、栈布局、编译器流水线、支持范围与限制 |
 | [`Compiler/llvm/README.md`](Compiler/llvm/README.md) | LLVM 18 out-of-tree 后端的构建、选项、实现结构与使用示例 |
 | [`Examples/fib30.asm`](Examples/fib30.asm) | 手写 WindAssembly 递归 `fib(30)` 示例 |
 | [`Examples/fib30.c`](Examples/fib30.c) | C 语言 `fib(30)` 示例 |
+| [`Examples/io_demo.c`](Examples/io_demo.c) | C 调用 `Lib/wind_io.asm` 汇编 I/O 库的示例 |

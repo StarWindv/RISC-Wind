@@ -152,3 +152,6 @@ RWINDIMG (.img)          <- 或 windasm -c 生成 RWINDOBJ 后由 windld 链接
 5. 不依赖 `FPR` 在调用前后保持不变；
 6. 所有共享数据访问满足 8 字节对齐；访问 MMIO 使用 64-bit 对齐访问；
 7. 全局/导出符号通过 `@[export]` 导出，并在链接脚本中安排到匹配的段。
+
+`Lib/wind_io.asm` 中的 `wind_putc`、`wind_puts`、`wind_puthex64`、`wind_putdec` 遵循本 ABI，
+可以在手写汇编或 C 代码中调用；各寄存器的 clobber 列表见 [`../Lib/wind_io.md`](../Lib/wind_io.md)。

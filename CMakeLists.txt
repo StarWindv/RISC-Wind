@@ -80,6 +80,10 @@ add_executable(macro_test Lib/macro_test.c)
 target_link_libraries(macro_test PRIVATE assembler_core cpu_core)
 add_test(NAME macro_test COMMAND macro_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
+add_executable(io_test Lib/io_test.c)
+target_link_libraries(io_test PRIVATE assembler_core cpu_core)
+add_test(NAME io_test COMMAND io_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
 add_executable(emulator CPU/main.c)
 target_link_libraries(emulator PRIVATE cpu_core storage_ssd)
 

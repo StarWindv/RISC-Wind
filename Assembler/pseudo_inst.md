@@ -235,6 +235,10 @@ LSFT offset, original original
 @[include(path="../Lib/wind_macros.asm")]
 ```
 
+终端输出使用的 `Lib/wind_io.asm` 也通过 `@[include(path="...")]` 引入，提供
+`wind_putc`、`wind_puts`、`wind_puthex64`、`wind_putdec` 四个函数，
+详见 [`../Lib/wind_io.md`](../Lib/wind_io.md)。
+
 ## 6. 汇编器命令与可重定位目标
 
 ### 单镜像模式
