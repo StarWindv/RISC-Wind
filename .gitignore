@@ -1,6 +1,6 @@
 *.exe
 /.*/
-/build/
+/build*/
 *.tmp
 *tmp*
 *temp*
