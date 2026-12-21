@@ -14,6 +14,34 @@ ISA、指令编码与系统机制的精确定义见 [`arch-guide.md`](arch-guide
 
 > 你或许想看看[这个](https://github.com/StarWindv/M2-Planet-Wind), 我们令一个修改过的[M2-Planet](https://github.com/oriansj/M2-Planet)运行在了 Wind 上, 并且以 Wind 为后端自举了它自身
 
+---
+
+## ToC
+
+- [RISC-Wind: 64 位 CPU 模拟器与工具链](#risc-wind-64-位-cpu-模拟器与工具链)
+  - [ToC](#toc)
+  - [特性概览](#特性概览)
+  - [仓库结构](#仓库结构)
+  - [构建与测试](#构建与测试)
+    - [构建模拟器与汇编/链接工具链](#构建模拟器与汇编链接工具链)
+    - [构建 LLVM 18 后端](#构建-llvm-18-后端)
+  - [第一个 WindAssembly 程序](#第一个-windassembly-程序)
+  - [在完整模拟器上运行程序](#在完整模拟器上运行程序)
+    - [1. 生成 BootLoader 镜像](#1-生成-bootloader-镜像)
+    - [2. 准备配置文件和 SSD 镜像](#2-准备配置文件和-ssd-镜像)
+  - [CPU 与指令集速览](#cpu-与指令集速览)
+    - [寄存器](#寄存器)
+    - [指令集分类](#指令集分类)
+    - [内存映射与运行模式](#内存映射与运行模式)
+  - [为 RISC-Wind 编写程序](#为-risc-wind-编写程序)
+    - [终端输出、内存与 MMIO I/O](#终端输出内存与-mmio-io)
+    - [方式一: WindAssembly 汇编](#方式一-windassembly-汇编)
+    - [方式二: C 语言 + LLVM 18 后端](#方式二-c-语言--llvm-18-后端)
+    - [多文件与链接](#多文件与链接)
+  - [文档索引](#文档索引)
+
+---
+
 ## 特性概览
 
 - **64 位、8 字节定长指令**: 所有寄存器为 64-bit, 取指按 8 字节推进. 
@@ -67,10 +95,10 @@ ctest --test-dir build --output-on-failure
 构建产物位于 `build/`, 主要包括: 
 
 ```text
-build\windasm.exe          WindAssembly 汇编器
-build\windld.exe           链接器
-build\emulator.exe         CPU 模拟器
-build\windllc.exe          旧版栈机式 C 后端 (找到 LLVM C API 时构建) 
+build/windasm.exe          WindAssembly 汇编器
+build/windld.exe           链接器
+build/emulator.exe         CPU 模拟器
+build/windllc.exe          旧版栈机式 C 后端 (找到 LLVM C API 时构建) 
 ```
 
 ### 构建 LLVM 18 后端
@@ -105,14 +133,14 @@ _start:
     SADD 0x10000000, NR1 NR1  // 终端 TX 窗口地址
     STRAI 3, 72 NR1           // 'H'
     STRAI 3, 73 NR1           // 'I'
-    STRAI 3, 10 NR1           // '\n'
+    STRAI 3, 10 NR1           // '/n'
     HALT
 ```
 
 汇编为镜像文件: 
 
 ```powershell
-build\windasm.exe hello.asm -o .temp\hello.img -e _start
+build/windasm.exe hello.asm -o .temp/hello.img -e _start
 ```
 
 `-e _start` 指定镜像入口地址; 如果省略, 默认入口是第一个可执行段起始地址. 
@@ -142,49 +170,19 @@ CPU 当前特权级; 如果要运行 User 态程序, 由内核设置 `EPC`、`ST
 ### 1. 生成 BootLoader 镜像
 
 ```powershell
-build\windasm.exe BootLoader\bootloader.asm -o .temp\bootloader.img -e start
+build/windasm.exe BootLoader/bootloader.asm -o .temp/bootloader.img -e start
 ```
 
 ### 2. 准备配置文件和 SSD 镜像
 
 `config.bin` 固定 2048 字节, 记录内存大小、复位向量、BootLoader 装载地址和路径. 
 SSD 镜像的第 0 个 4 KiB 块是元数据块, 数据区从文件偏移 4096 开始; 用户程序镜像从 SSD
-逻辑块 0 (对应数据区起始位置) 开始存放. 下面这个 Python 脚本可以把任意 `RWINDIMG`
-打包成模拟器所需文件: 
-
-```python
-# make_run_image.py <app.img> <bootloader.img> <out-dir>
-import pathlib, struct, sys
-
-app_path, boot_path, out_dir = map(pathlib.Path, sys.argv[1:4])
-out_dir.mkdir(parents=True, exist_ok=True)
-
-cfg = bytearray(2048)
-struct.pack_into("<Q", cfg, 0x000, 0x40000)   # memory_size
-struct.pack_into("<Q", cfg, 0x008, 0x200)     # reset_vector
-struct.pack_into("<Q", cfg, 0x010, 0x200)     # bootloader_load_address
-boot_path_bytes = str(boot_path).encode("utf-8")
-cfg[0x020:0x020 + len(boot_path_bytes)] = boot_path_bytes
-
-block_size = 4096
-app_bytes = app_path.read_bytes()
-data_blocks = max(1, (len(app_bytes) + block_size - 1) // block_size)
-total_blocks = data_blocks + 1
-metadata = bytearray(block_size)
-struct.pack_into("<QIIQQQ", metadata, 0,
-                 0x445353444E495752, 1, block_size,
-                 total_blocks, 1, data_blocks)
-disk = bytearray(total_blocks * block_size)
-disk[:block_size] = metadata
-disk[block_size:block_size + len(app_bytes)] = app_bytes
-
-(out_dir / "config.bin").write_bytes(cfg)
-(out_dir / "ssd.img").write_bytes(disk)
-```
+逻辑块 0 (对应数据区起始位置) 开始存放. [这个 Python 脚本](./Scripts/make_runable_img.py)可以把任意 `RWINDIMG`
+打包成模拟器所需文件
 
 ```powershell
-python make_run_image.py .temp\hello.img .temp\bootloader.img .temp\run
-build\emulator.exe .temp\run\config.bin --disk .temp\run\ssd.img --max-steps 100000
+python make_runable_img.py .temp/hello.img .temp/bootloader.img .temp/run
+build/emulator.exe .temp/run/config.bin --disk .temp/run/ssd.img --max-steps 100000
 ```
 
 预期输出: 
@@ -273,12 +271,12 @@ SADD TPR, 8 TPR     // 释放
   `STATUS.PMODE=0`、`PIE=期望的 IE`, 然后执行 `ERET`; 用户程序通过 `TRAP SOFT`、异常或中断 trap
   自动回到 Supervisor, 由内核保存/恢复上下文并调度. 硬件进入 trap 时不会自动压栈或切换栈, 
   通用寄存器和 trap frame 由软件保存. 
-- **硬件 MMU 范围**: 当前硬件是一个**物理地址区间权限检查器 (类似 MPU) **: 访存/取指直接使用物理地址, 
+- **硬件 MMU 范围**: 当前硬件是一个 MPU: 访存/取指直接使用物理地址, 
   硬件检查已登记区间的 R/W/X/USER 权限, 但没有页表基址寄存器、TLB、页表遍历和缺页异常. 
   因此当前内核只能做物理区间划分/权限切换, 不能透明提供按进程的虚拟地址空间. 
   标准分页系统中的分工是: 硬件负责每次访存的地址翻译与权限检查 (TLB 命中/页表遍历) 并产生缺页异常; 
   内核负责虚拟地址空间布局、物理页分配、建立/修改页表、缺页异常处理和切换页表基址. 
-  若要支持真正的虚拟内存, 需要先扩展硬件 MMU, 再在内核实现页表管理, 而不是把逐次访存翻译放进内核或系统调用. 
+  等它扩展后, 在内核实现页表管理, 不然现在只能做慢速软件虚拟内存... 
 - **CSR**: `STATUS=0`、`EPC=1`、`CAUSE=2`、`FAULT_ADDR=3`、`VECTOR_BASE=4`、`SCRATCH=5`. 
 - **异常向量**: `1` 非法指令、`2` 内存访问异常、`3` MMIO 异常、`4` 磁盘错误、`5` `TRAP SOFT`; 
   中断向量为 `16` Timer、`17` Disk、`18` Software. 
@@ -312,7 +310,7 @@ MMU 权限、BootLoader 细节和异常/中断语义见 [`arch-guide.md`](arch-g
 适合底层控制、启动代码、实验指令与系统机制. 汇编流程: 
 
 ```powershell
-build\windasm.exe Examples\fib30.asm -o .temp\fib30_asm.img -e entry
+build/windasm.exe Examples/fib30.asm -o .temp/fib30_asm.img -e entry
 ```
 
 WindAssembly 支持: 
@@ -345,12 +343,12 @@ long entry(void) {
 
 ```powershell
 clang --target=riscv64-unknown-elf -ffreestanding -fno-builtin -fno-stack-protector `
-  -O2 -S -emit-llvm Examples\fib30.c -o .temp\fib30.ll
+  -O2 -S -emit-llvm Examples/fib30.c -o .temp/fib30.ll
 
-Compiler\llvm\build\windllc-llvm.exe .temp\fib30.ll `
-  -o .temp\fib30.s --start entry
+Compiler/llvm/build/windllc-llvm.exe .temp/fib30.ll `
+  -o .temp/fib30.s --start entry
 
-build\windasm.exe .temp\fib30.s -o .temp\fib30.img -e _start
+build/windasm.exe .temp/fib30.s -o .temp/fib30.img -e _start
 ```
 
 `--start entry` 会额外生成 `_start` 包装代码: 设置栈顶 (默认 `0x1F000`, 可用 `--stack-top` 修改) 、
@@ -364,9 +362,9 @@ LLVM 后端构建与选项见 [`Compiler/llvm/README.md`](Compiler/llvm/README.m
 多个汇编文件 (或由编译器生成的目标) 可以先分别生成可重定位目标, 再用 linker script 链接: 
 
 ```powershell
-build\windasm.exe -c a.asm -o a.rwo
-build\windasm.exe -c b.asm -o b.rwo
-build\windld.exe -T layout.ld -o app.img -e _start a.rwo b.rwo
+build/windasm.exe -c a.asm -o a.rwo
+build/windasm.exe -c b.asm -o b.rwo
+build/windld.exe -T layout.ld -o app.img -e _start a.rwo b.rwo
 ```
 
 `layout.ld` 示例: 
@@ -387,7 +385,7 @@ SECTIONS {
 
 | 文档                                                   | 内容                                                                             |
 |--------------------------------------------------------|----------------------------------------------------------------------------------|
-| [`arch-guide.md`](arch-guide.md)                       | 架构与指令集权威规范: 编码、寄存器、系统 CSR/异常/中断、MMIO、镜像格式           |
+| [`arch-guide.md`](arch-guide.md)                       | 架构与指令集设计, 包含几乎全部思路和内容, 不过较为粗糙                           |
 | [`Assembler/pseudo_inst.md`](Assembler/pseudo_inst.md) | WindAssembly 汇编语法、伪指令、宏、数据段、可重定位目标与链接                    |
 | [`Lib/wind_io.md`](Lib/wind_io.md)                     | 终端 MMIO、内存/MMIO 读写规则、汇编 I/O 库 API、C 调用示例、特权级切换与输出限制 |
 | [`Compiler/abi.md`](Compiler/abi.md)                   | C ABI、调用约定、栈布局、编译器流水线、支持范围与限制                            |
