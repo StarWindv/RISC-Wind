@@ -181,7 +181,7 @@ SSD 镜像的第 0 个 4 KiB 块是元数据块, 数据区从文件偏移 4096 �
 打包成模拟器所需文件
 
 ```powershell
-python make_runable_img.py .temp/hello.img .temp/bootloader.img .temp/run
+python scripts/make_runable_img.py .temp/hello.img .temp/bootloader.img .temp/run
 build/emulator.exe .temp/run/config.bin --disk .temp/run/ssd.img --max-steps 100000
 ```
 

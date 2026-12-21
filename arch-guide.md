@@ -42,8 +42,8 @@
 
 07 - STP - Stack Top Pointer
 08 - SBP - Stack Bottom Pointer
-09 - LR  - Link  Resgister
-10 - PC  - Programm Pointer
+09 - LR  - Link  Register
+10 - PC  - Program Pointer
 11 - FP  - Frame Pointer
 12 - MX  - Misc
 
@@ -64,6 +64,10 @@
 通用寄存器使用 "NR{HexIndex}" 作为名称,
 例如第四号通用寄存器就是 "NR4", 释义为 "Normal Register 4"
 而第十号通用寄存器则是 "NRA", A 也就是十六进制的十
+
+> 需要说明的是, 虽然我已经在极力避免任何隐式修改了, 但是 JMP+LR 却是我无能为力的
+> 
+> —— 我们总是需要一个无论是谁都能认可的寄存器去存放返回地址, 而不是大家都自定义, 那样各种外部库之间就乱套了!
 
 ---
 
