@@ -15,7 +15,7 @@ ISA、指令编码与系统机制的精确定义见 [`arch-guide.md`](arch-guide
 ---
 
 > 你或许想看看[这个](https://github.com/StarWindv/M2-Planet-Wind),<br>
-> 我们令一个修改过的[M2-Planet](https://github.com/oriansj/M2-Planet)运行在了 Wind 上, 并且以 Wind 为后端自举了它自身
+> 我们令一个修改过的[M2-Planet](https://github.com/oriansj/M2-Planet)运行在了 Wind 上, 并且以 Wind 为后端自举了M2本身
 
 ---
 
