@@ -63,20 +63,20 @@ ISA、指令编码与系统机制的精确定义见 [`arch-guide.md`](arch-guide
 
 ## 仓库结构
 
-| 路径             | 内容                                                         |
-|------------------|--------------------------------------------------------------|
-| `CPU/`           | CPU 核心、寄存器与译码、MMU、BooterLoader、模拟器入口        |
-| `Devices/`       | MMIO 总线、终端、时钟、中断控制器、键盘控制器与主机原始输入  |
-| `SSD/`           | 文件模拟的 SSD 块设备与异步队列                              |
-| `Assembler/`     | WindAssembly 汇编器、镜像与可重定位目标输出                  |
-| `Linker/`        | `windld` 链接器与 linker script 解析器                       |
-| `Image/`         | `RWINDIMG`/`RWINDOBJ` 格式定义与镜像文件读取                 |
+| 路径             | 内容                                                                                                                        |
+|------------------|-----------------------------------------------------------------------------------------------------------------------------|
+| `CPU/`           | CPU 核心、寄存器与译码、MMU、BooterLoader、模拟器入口                                                                       |
+| `Devices/`       | MMIO 总线、终端、时钟、中断控制器、键盘控制器与主机原始输入                                                                 |
+| `SSD/`           | 文件模拟的 SSD 块设备与异步队列                                                                                             |
+| `Assembler/`     | WindAssembly 汇编器、镜像与可重定位目标输出                                                                                 |
+| `Linker/`        | `windld` 链接器与 linker script 解析器                                                                                      |
+| `Image/`         | `RWINDIMG`/`RWINDOBJ` 格式定义与镜像文件读取                                                                                |
 | `Firmware/`      | 固件与驱动: `BootLoader/` (汇编版 BootLoader 及测试)、`Keyboard/` (键盘控制器固件、guest 驱动库 `wind_kbd.asm`、文档与测试) |
-| `Lib/`           | 通用汇编库 `wind_macros.asm` 与终端 I/O 库 `wind_io.asm`     |
-| `Examples/`      | 示例 (`fib30.asm`、`fib30.c`、`io_demo.c`、`kbd_demo.asm`、`kbd_echo.c`) |
-| `Compiler/`      | C ABI 文档与旧栈机式后端 `windllc`                           |
-| `Compiler/llvm/` | LLVM 18 out-of-tree 目标后端 `windllc-llvm`                  |
-| `arch-guide.md`  | 权威架构与指令集文档                                         |
+| `Lib/`           | 通用汇编库 `wind_macros.asm` 与终端 I/O 库 `wind_io.asm`                                                                    |
+| `Examples/`      | 示例 (`fib30.asm`、`fib30.c`、`io_demo.c`、`kbd_demo.asm`、`kbd_echo.c`)                                                    |
+| `Compiler/`      | C ABI 文档与旧栈机式后端 `windllc`                                                                                          |
+| `Compiler/llvm/` | LLVM 18 out-of-tree 目标后端 `windllc-llvm`                                                                                 |
+| `arch-guide.md`  | 权威架构与指令集文档                                                                                                        |
 
 ## 构建与测试
 
@@ -278,13 +278,13 @@ SADD TPR, 8 TPR     // 释放
 物理内存大小由配置中的 `memory_size` 决定. RAM 之外, `0x10000000` 起为 MMIO 窗口, 
 每个设备占 `0x1000` 字节: 
 
-| 基址         | 设备              | 主要寄存器                                                                                                |
-|--------------|-------------------|-----------------------------------------------------------------------------------------------------------|
-| `0x10000000` | 终端 `Terminal`   | `+0x00 TX`、`+0x08 STATUS`                                                                                |
-| `0x10001000` | 时钟 `Clock`      | `+0x00 FREQUENCY`、`+0x08 CONTROL`、`+0x10 TICKS`、`+0x18 COMPARE`                                        |
-| `0x10002000` | MMU 配置          | `+0x00 START`、`+0x08 LENGTH`、`+0x10 PERMISSIONS`、`+0x18 COMMAND`、`+0x20 STATUS`、`+0x28 REGION_COUNT` |
-| `0x10003000` | 中断控制器 `INTC` | `+0x00 PENDING`、`+0x08 ENABLE`、`+0x10 CLEAR`、`+0x18 TRIGGER`                                           |
-| `0x10004000` | 键盘控制器 `Keyboard` | `+0x00 DATA`、`+0x08 STATUS`、`+0x10 CONTROL`                                                         |
+| 基址         | 设备                  | 主要寄存器                                                                                                |
+|--------------|-----------------------|-----------------------------------------------------------------------------------------------------------|
+| `0x10000000` | 终端 `Terminal`       | `+0x00 TX`、`+0x08 STATUS`                                                                                |
+| `0x10001000` | 时钟 `Clock`          | `+0x00 FREQUENCY`、`+0x08 CONTROL`、`+0x10 TICKS`、`+0x18 COMPARE`                                        |
+| `0x10002000` | MMU 配置              | `+0x00 START`、`+0x08 LENGTH`、`+0x10 PERMISSIONS`、`+0x18 COMMAND`、`+0x20 STATUS`、`+0x28 REGION_COUNT` |
+| `0x10003000` | 中断控制器 `INTC`     | `+0x00 PENDING`、`+0x08 ENABLE`、`+0x10 CLEAR`、`+0x18 TRIGGER`                                           |
+| `0x10004000` | 键盘控制器 `Keyboard` | `+0x00 DATA`、`+0x08 STATUS`、`+0x10 CONTROL`                                                             |
 
 - **特权级**: Supervisor 与 User; 复位后为 Supervisor, BootLoader 拉起下一阶段后也仍为 Supervisor. 
   `STATUS.MODE` 只会被 trap (自动切到 Supervisor) 和 `ERET` (恢复为 `STATUS.PMODE`) 改变; 
@@ -409,16 +409,16 @@ SECTIONS {
 
 ## 文档索引
 
-| 文档                                                   | 内容                                                                             |
-|--------------------------------------------------------|----------------------------------------------------------------------------------|
-| [`arch-guide.md`](arch-guide.md)                       | 架构与指令集设计, 包含几乎全部思路和内容, 不过较为粗糙                           |
-| [`Assembler/pseudo_inst.md`](Assembler/pseudo_inst.md) | WindAssembly 汇编语法、伪指令、宏、数据段、可重定位目标与链接                    |
-| [`Lib/wind_io.md`](Lib/wind_io.md)                     | 终端 MMIO、内存/MMIO 读写规则、汇编 I/O 库 API、C 调用示例、特权级切换与输出限制 |
-| [`Firmware/Keyboard/wind_kbd.md`](Firmware/Keyboard/wind_kbd.md) | 键盘控制器寄存器、raw 输入模式、固件替换与 `wind_kbd.asm` 驱动库       |
-| [`Compiler/abi.md`](Compiler/abi.md)                   | C ABI、调用约定、栈布局、编译器流水线、支持范围与限制                            |
-| [`Compiler/llvm/README.md`](Compiler/llvm/README.md)   | LLVM 18 out-of-tree 后端的构建、选项、实现结构与使用示例                         |
-| [`Examples/fib30.asm`](Examples/fib30.asm)             | 手写 WindAssembly 递归 `fib(30)` 示例                                            |
-| [`Examples/fib30.c`](Examples/fib30.c)                 | C 语言 `fib(30)` 示例                                                            |
-| [`Examples/io_demo.c`](Examples/io_demo.c)             | C 调用 `Lib/wind_io.asm` 汇编 I/O 库的示例                                       |
-| [`Examples/kbd_demo.asm`](Examples/kbd_demo.asm)       | 使用 `Firmware/Keyboard/wind_kbd.asm` 的回显与行编辑示例                         |
-| [`Examples/kbd_echo.c`](Examples/kbd_echo.c)           | C 键盘回显实测程序 (输入 `exit` 退出)                                            |
+| 文档                                                             | 内容                                                                             |
+|------------------------------------------------------------------|----------------------------------------------------------------------------------|
+| [`arch-guide.md`](arch-guide.md)                                 | 架构与指令集设计, 包含几乎全部思路和内容, 不过较为粗糙                           |
+| [`Assembler/pseudo_inst.md`](Assembler/pseudo_inst.md)           | WindAssembly 汇编语法、伪指令、宏、数据段、可重定位目标与链接                    |
+| [`Lib/wind_io.md`](Lib/wind_io.md)                               | 终端 MMIO、内存/MMIO 读写规则、汇编 I/O 库 API、C 调用示例、特权级切换与输出限制 |
+| [`Firmware/Keyboard/wind_kbd.md`](Firmware/Keyboard/wind_kbd.md) | 键盘控制器寄存器、raw 输入模式、固件替换与 `wind_kbd.asm` 驱动库                 |
+| [`Compiler/abi.md`](Compiler/abi.md)                             | C ABI、调用约定、栈布局、编译器流水线、支持范围与限制                            |
+| [`Compiler/llvm/README.md`](Compiler/llvm/README.md)             | LLVM 18 out-of-tree 后端的构建、选项、实现结构与使用示例                         |
+| [`Examples/fib30.asm`](Examples/fib30.asm)                       | 手写 WindAssembly 递归 `fib(30)` 示例                                            |
+| [`Examples/fib30.c`](Examples/fib30.c)                           | C 语言 `fib(30)` 示例                                                            |
+| [`Examples/io_demo.c`](Examples/io_demo.c)                       | C 调用 `Lib/wind_io.asm` 汇编 I/O 库的示例                                       |
+| [`Examples/kbd_demo.asm`](Examples/kbd_demo.asm)                 | 使用 `Firmware/Keyboard/wind_kbd.asm` 的回显与行编辑示例                         |
+| [`Examples/kbd_echo.c`](Examples/kbd_echo.c)                     | C 键盘回显实测程序 (输入 `exit` 退出)                                            |
