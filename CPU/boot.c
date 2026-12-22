@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stdarg.h>
 
+#include "../Devices/mmio.h"
 #include "../Devices/terminal.h"
 #include "../Image/image_file.h"
 #include "../Image/image_format.h"
@@ -37,6 +38,26 @@ static uint64_t read_le64(const uint8_t *source) {
         value |= (uint64_t)source[index] << (index * 8);
     }
     return value;
+}
+
+static void write_le64(uint8_t *destination, uint64_t value) {
+    for (unsigned int index = 0; index < 8; index++) {
+        destination[index] = (uint8_t)(value >> (index * 8));
+    }
+}
+
+bool boot_info_write(CPU_t *cpu, uint64_t memory_size, uint64_t mmio_base) {
+    if (cpu == NULL) {
+        return false;
+    }
+    uint8_t info[BOOT_INFO_SIZE];
+    memset(info, 0, sizeof(info));
+    memcpy(info + BOOT_INFO_OFFSET_MAGIC, "WINDBOOT", 8);
+    write_le64(info + BOOT_INFO_OFFSET_VERSION, 1ULL);
+    write_le64(info + BOOT_INFO_OFFSET_MEMORY_SIZE, memory_size);
+    write_le64(info + BOOT_INFO_OFFSET_MMIO_BASE, mmio_base);
+    write_le64(info + BOOT_INFO_OFFSET_MMIO_SIZE, MMIO_REGION_SIZE);
+    return cpu_memory_write(cpu, BOOT_INFO_ADDRESS, info, sizeof(info));
 }
 
 static bool read_file_limited(
@@ -86,17 +107,26 @@ bool booter_load_config(const char *config_path, BootConfig_t *config) {
     uint64_t memory_size = read_le64(bytes + BOOT_CONFIG_OFFSET_MEMORY_SIZE);
     uint64_t reset_vector = read_le64(bytes + BOOT_CONFIG_OFFSET_RESET_VECTOR);
     uint64_t bootloader_load_address = read_le64(bytes + BOOT_CONFIG_OFFSET_BOOTLOADER_LOAD_ADDRESS);
+    uint64_t mmio_base = read_le64(bytes + BOOT_CONFIG_OFFSET_MMIO_BASE);
 
-    if (memory_size == 0) {
+    if (memory_size < BOOT_INFO_SIZE) {
         booter_report("[Booter] Invalid memory size\n");
         return false;
     }
-    if (memory_size < 8 || (reset_vector % 8) != 0 || reset_vector > memory_size - 8) {
+    if ((reset_vector % 8) != 0 || reset_vector > memory_size - 8) {
         booter_report("[Booter] Invalid reset vector\n");
         return false;
     }
     if ((bootloader_load_address % 8) != 0 || bootloader_load_address > memory_size) {
         booter_report("[Booter] Invalid BootLoader load address\n");
+        return false;
+    }
+    if (mmio_base == 0) {
+        mmio_base = MMIO_BASE;
+    }
+    if ((mmio_base % MMIO_DEVICE_WINDOW) != 0
+        || mmio_base > UINT64_MAX - (MMIO_REGION_SIZE - 1ULL)) {
+        booter_report("[Booter] Invalid MMIO base\n");
         return false;
     }
 
@@ -115,6 +145,7 @@ bool booter_load_config(const char *config_path, BootConfig_t *config) {
     config->memory_size = memory_size;
     config->reset_vector = reset_vector;
     config->bootloader_load_address = bootloader_load_address;
+    config->mmio_base = mmio_base;
     memcpy(config->bootloader_path, path_bytes, BOOTLOADER_PATH_CAPACITY);
     memcpy(config->keyboard_firmware_path, keyboard_path_bytes, KEYBOARD_FIRMWARE_PATH_CAPACITY);
     return true;
@@ -189,6 +220,13 @@ CPU_t *booter_boot(BooterLoader_t *loader) {
             booter_report("[Booter] Segment does not fit in configured memory\n");
             return NULL;
         }
+        if (length > 0
+            && start_address < BOOT_INFO_ADDRESS + BOOT_INFO_SIZE
+            && start_address + length > BOOT_INFO_ADDRESS) {
+            free(image);
+            booter_report("[Booter] BootLoader segment overlaps boot information block\n");
+            return NULL;
+        }
         if (occupies_file && (file_offset > image_size || length > image_size - file_offset)) {
             free(image);
             booter_report("[Booter] Segment payload exceeds image file\n");
@@ -228,6 +266,13 @@ CPU_t *booter_boot(BooterLoader_t *loader) {
         free(cpu);
         free(image);
         booter_report("[Booter] Cannot allocate configured guest memory\n");
+        return NULL;
+    }
+    if (!boot_info_write(cpu, config->memory_size, config->mmio_base)) {
+        cpu_destroy(cpu);
+        free(cpu);
+        free(image);
+        booter_report("[Booter] Cannot write boot information block\n");
         return NULL;
     }
 

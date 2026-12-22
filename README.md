@@ -55,9 +55,9 @@ ISA、指令编码与系统机制的精确定义见 [`arch-guide.md`](arch-guide
 - **64 位、8 字节定长指令**: 所有寄存器为 64-bit, 取指按 8 字节推进. 
 - **16 个通用/具名寄存器**: 没有硬连线零寄存器, ALU 不隐式修改标志位. 
 - **Load/Store 架构**: 运算只在寄存器间进行, 访存由专用指令完成. 
-- **64 位小端序内存**: 数据访存以 8 字节对齐访问, MMIO 同样通过 64-bit 访问. 
+- **64 位小端序内存**: 数据访存以 8 字节对齐访问, MMIO 同样通过 64-bit 访问; 物理地址空间为完整 64-bit, 内存按 4 KiB 页稀疏分配. 
 - **Supervisor / User 两级特权**: 支持 CSR、异常向量表、`ERET`、定时器/磁盘/软件/键盘中断. 
-- **MMIO 外设**: 终端、时钟、MMU 配置设备、中断控制器、带可替换 Wind MCU 固件的键盘控制器. 
+- **MMIO 外设**: 终端、时钟、MMU 配置设备、中断控制器、带可替换 Wind MCU 固件的键盘控制器; MMIO 基址可由配置调整. 
 - **完整工具链**: 汇编 → 可重定位目标 → 链接 → 镜像 → BootLoader/模拟器. 
 - **C 语言支持**: LLVM 18 后端将优化后的 LLVM IR 生成 WindAssembly, 支持标量整数/指针、控制流、函数调用、递归、结构体/数组和全局数据. 
 
@@ -138,7 +138,8 @@ _start:
     SADD 0x1F000, TPR TPR     // 设置栈顶
 
     SSUB NR1, NR1 NR1         // NR1 = 0
-    SADD 0x10000000, NR1 NR1  // 终端 TX 窗口地址
+    SADD 0x18, NR1 NR1        // 启动信息块: mmio_base 字段
+    LOAD NR1 NR1              // 终端 TX 窗口地址
     STRAI 3, 72 NR1           // 'H'
     STRAI 3, 73 NR1           // 'I'
     STRAI 3, 10 NR1           // '/n'
@@ -166,11 +167,15 @@ build/windasm.exe hello.asm -o .temp/hello.img -e _start
 ```text
 emulator.exe <config.bin> [--disk <ssd.img>] [--max-steps <n>]
   -> BooterLoader 读取 config.bin, 装载 BootLoader 到 reset_vector
+  -> BooterLoader 在 guest 物理地址 0x0000 写入启动信息块 (magic / memory_size / mmio_base / mmio_size)
   -> 按 config 可选装载键盘控制器固件, 并在有固件时启动 raw 键盘输入
-  -> BootLoader 初始化栈、时钟和终端, 输出 "BOOT"
+  -> BootLoader 从启动信息块 0x18 读取 mmio_base, 初始化栈、时钟和终端, 输出 "BOOT"
   -> BootLoader 从 SSD 逻辑块 0 读取下一阶段 RWINDIMG
   -> 按段表装载、清零 BSS、登记 MMU 权限, 并跳转到镜像入口
 ```
+
+`config.bin` 的 `memory_size` 是完整 64-bit 物理地址上界, 模拟器按 4 KiB 页稀疏分配宿主内存;
+`mmio_base` 指定 MMIO 窗口基址 (默认 `0x10000000`), BootLoader 与 guest 库从启动信息块 `0x18` 读取它.
 
 BootLoader 跳转到镜像入口时不会修改 `STATUS`, 因此下一阶段程序默认仍在 **Supervisor 态**
  (通常作为内核/加载器运行) . `@[code(user=true)]` 等镜像 `USER` 标志只设置 MMU 权限, 不会改变
@@ -193,14 +198,15 @@ build/windasm.exe Firmware/Keyboard/keyboard_firmware.asm -o .temp/keyboard_firm
 
 ### 3. 准备配置文件和 SSD 镜像
 
-`config.bin` 固定 2048 字节, 记录内存大小、复位向量、BootLoader 装载地址和路径, 以及可选的键盘控制器固件路径. 
+`config.bin` 固定 2048 字节, 记录内存大小、复位向量、BootLoader 装载地址和路径、可选的键盘控制器固件路径, 以及 MMIO 基址 `mmio_base`. 
 SSD 镜像的第 0 个 4 KiB 块是元数据块, 数据区从文件偏移 4096 开始; 用户程序镜像从 SSD
 逻辑块 0 (对应数据区起始位置) 开始存放. [这个 Python 脚本](./Scripts/make_runable_img.py)可以把任意 `RWINDIMG`
-打包成模拟器所需文件; 第 5 个参数可选地传入键盘固件镜像路径:
+打包成模拟器所需文件; 第 5 个参数可选地传入键盘固件镜像路径, 第 6 个参数可选地传入 `mmio_base` (0 表示默认 `0x10000000`):
 
 ```powershell
 python scripts/make_runable_img.py .temp/hello.img .temp/bootloader.img .temp/run
 python scripts/make_runable_img.py .temp/hello.img .temp/bootloader.img .temp/run 0x100000 .temp/keyboard_firmware.img
+python scripts/make_runable_img.py .temp/hello.img .temp/bootloader.img .temp/run 0x100000 "" 0x200000000
 build/emulator.exe .temp/run/config.bin --disk .temp/run/ssd.img --max-steps 100000
 ```
 
@@ -275,16 +281,18 @@ SADD TPR, 8 TPR     // 释放
 
 ### 内存映射与运行模式
 
-物理内存大小由配置中的 `memory_size` 决定. RAM 之外, `0x10000000` 起为 MMIO 窗口, 
-每个设备占 `0x1000` 字节: 
+物理内存大小由配置中的 `memory_size` 决定 (完整 64-bit 上界, 稀疏按 4 KiB 页分配).
+MMIO 窗口基址由配置 `mmio_base` 决定 (默认 `0x10000000`), 窗口总长 `0x10000` 字节, 每个设备占 `0x1000` 字节. 
+BooterLoader 把实际 `mmio_base` 写入 guest 物理地址 `0x0000` 的启动信息块 (`magic="WINDBOOT"`, `memory_size` 在 `0x10`, `mmio_base` 在 `0x18`, `mmio_size` 在 `0x20`);
+BootLoader 和 guest 库都从 `0x18` 读取 MMIO 基址:
 
-| 基址         | 设备                  | 主要寄存器                                                                                                |
-|--------------|-----------------------|-----------------------------------------------------------------------------------------------------------|
-| `0x10000000` | 终端 `Terminal`       | `+0x00 TX`、`+0x08 STATUS`                                                                                |
-| `0x10001000` | 时钟 `Clock`          | `+0x00 FREQUENCY`、`+0x08 CONTROL`、`+0x10 TICKS`、`+0x18 COMPARE`                                        |
-| `0x10002000` | MMU 配置              | `+0x00 START`、`+0x08 LENGTH`、`+0x10 PERMISSIONS`、`+0x18 COMMAND`、`+0x20 STATUS`、`+0x28 REGION_COUNT` |
-| `0x10003000` | 中断控制器 `INTC`     | `+0x00 PENDING`、`+0x08 ENABLE`、`+0x10 CLEAR`、`+0x18 TRIGGER`                                           |
-| `0x10004000` | 键盘控制器 `Keyboard` | `+0x00 DATA`、`+0x08 STATUS`、`+0x10 CONTROL`                                                             |
+| 基址 + 偏移   | 设备                  | 主要寄存器                                                                                                |
+|---------------|-----------------------|-----------------------------------------------------------------------------------------------------------|
+| `+0x0000`     | 终端 `Terminal`       | `+0x00 TX`、`+0x08 STATUS`                                                                                |
+| `+0x1000`     | 时钟 `Clock`          | `+0x00 FREQUENCY`、`+0x08 CONTROL`、`+0x10 TICKS`、`+0x18 COMPARE`                                        |
+| `+0x2000`     | MMU 配置              | `+0x00 START`、`+0x08 LENGTH`、`+0x10 PERMISSIONS`、`+0x18 COMMAND`、`+0x20 STATUS`、`+0x28 REGION_COUNT` |
+| `+0x3000`     | 中断控制器 `INTC`     | `+0x00 PENDING`、`+0x08 ENABLE`、`+0x10 CLEAR`、`+0x18 TRIGGER`                                           |
+| `+0x4000`     | 键盘控制器 `Keyboard` | `+0x00 DATA`、`+0x08 STATUS`、`+0x10 CONTROL`                                                             |
 
 - **特权级**: Supervisor 与 User; 复位后为 Supervisor, BootLoader 拉起下一阶段后也仍为 Supervisor. 
   `STATUS.MODE` 只会被 trap (自动切到 Supervisor) 和 `ERET` (恢复为 `STATUS.PMODE`) 改变; 
@@ -311,9 +319,9 @@ MMU 权限、BootLoader 细节和异常/中断语义见 [`arch-guide.md`](arch-g
 
 ### 终端输出、内存与 MMIO I/O
 
-- **终端输出**: 向 MMIO 地址 `0x10000000` (`TX`) 写入 64-bit 值, 终端把低 8 位作为字符输出; 
-  `0x10000008` (`STATUS`) bit0 恒为 1. 终端只写, 没有输入寄存器. 
-- **键盘输入**: 键盘控制器 MMIO 位于 `0x10004000`, 提供 `DATA`/`STATUS`/`CONTROL` 与 64 字节输出 FIFO;
+- **终端输出**: 向 `mmio_base + 0x00` (`TX`) 写入 64-bit 值, 终端把低 8 位作为字符输出; 
+  `mmio_base + 0x08` (`STATUS`) bit0 恒为 1. 终端只写, 没有输入寄存器. 默认 `mmio_base` 为 `0x10000000` (guest 从 0x18 读取). 
+- **键盘输入**: 键盘控制器 MMIO 位于 `mmio_base + 0x4000`, 提供 `DATA`/`STATUS`/`CONTROL` 与 64 字节输出 FIFO;
   控制器内置 Wind MCU 执行可替换固件, 将宿主 raw 按键事件转换为 UTF-8 字节(含特殊键序列)并入队, 
   可触发 INTC Keyboard 线(line 3, 向量 19). 宿主终端只负责采集按键, 回显与行编辑由 guest 负责;
   `Firmware/Keyboard/wind_kbd.asm` 提供 `wind_kbd_init`、`wind_kbd_poll`、`wind_kbd_getc`、`wind_kbd_readline`. 
@@ -321,7 +329,7 @@ MMU 权限、BootLoader 细节和异常/中断语义见 [`arch-guide.md`](arch-g
   字节数组需要按对齐字读取后用移位和掩码提取, 或直接使用 `wind_io.asm` 的 `wind_puts`. 
 - **MMIO 设备**: 所有 MMIO 访问都是 64-bit 对齐, 并且只允许 Supervisor 访问; 
   时钟、MMU 配置、中断控制器和键盘控制器见上方内存映射表及 `arch-guide.md` 2.7 节. 
-- **User 态输出限制**: User 态访问任何 MMIO (包括终端 `0x10000000` 和键盘控制器) 都会触发 MMIO 异常 (向量 3) . 
+- **User 态输出限制**: User 态访问任何 MMIO (包括终端和键盘控制器) 都会触发 MMIO 异常 (向量 3) . 
   `Lib/wind_io.asm` 与 `Firmware/Keyboard/wind_kbd.asm` 的函数直接访问 MMIO, 只能用于 Supervisor 态 (内核或独立 Supervisor 程序) ; 
   User 态程序必须通过 `TRAP SOFT` 等 trap 请求内核代为输出/输入, 系统调用约定由内核自行定义. 
 - **持久化 I/O**: SSD 以 4096 字节块为单位, 通过 `TRAP DISK` 异步读写 (BootLoader 就是其示例) ; 

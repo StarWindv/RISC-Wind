@@ -7,18 +7,35 @@ static bool mmio_range_overlaps(uint64_t left_start, uint64_t left_size, uint64_
     return left_start < right_end && right_start < left_end;
 }
 
-void mmio_bus_init(MMIOBus_t *bus) {
+void mmio_bus_init_with_base(MMIOBus_t *bus, uint64_t base) {
+    bus->base = base;
+    bus->size = MMIO_REGION_SIZE;
     bus->device_count = 0;
+}
+
+void mmio_bus_init(MMIOBus_t *bus) {
+    mmio_bus_init_with_base(bus, MMIO_BASE);
+}
+
+bool mmio_bus_contains(const MMIOBus_t *bus, uint64_t address, uint64_t length) {
+    if (bus == NULL || address < bus->base) {
+        return false;
+    }
+    uint64_t relative = address - bus->base;
+    if (relative >= bus->size) {
+        return false;
+    }
+    return length <= bus->size - relative;
 }
 
 bool mmio_bus_register(MMIOBus_t *bus, const MMIODevice_t *device) {
     if (bus == NULL || device == NULL) {
         return false;
     }
-    if (device->size == 0 || device->base + device->size < device->base) {
+    if (device->size == 0 || device->offset > bus->size || device->size > bus->size - device->offset) {
         return false;
     }
-    if ((device->base % 8) != 0 || (device->size % 8) != 0) {
+    if ((device->offset % 8) != 0 || (device->size % 8) != 0) {
         return false;
     }
     if ((device->read == NULL && device->write == NULL)) {
@@ -29,7 +46,7 @@ bool mmio_bus_register(MMIOBus_t *bus, const MMIODevice_t *device) {
     }
     for (size_t index = 0; index < bus->device_count; index++) {
         const MMIODevice_t *existing = &bus->devices[index];
-        if (mmio_range_overlaps(existing->base, existing->size, device->base, device->size)) {
+        if (mmio_range_overlaps(existing->offset, existing->size, device->offset, device->size)) {
             return false;
         }
     }
@@ -39,14 +56,21 @@ bool mmio_bus_register(MMIOBus_t *bus, const MMIODevice_t *device) {
 }
 
 static MMIODevice_t *mmio_bus_find(MMIOBus_t *bus, uint64_t address, uint64_t *offset) {
+    if (bus == NULL || address < bus->base) {
+        return NULL;
+    }
+    uint64_t relative = address - bus->base;
+    if (relative >= bus->size) {
+        return NULL;
+    }
     for (size_t index = 0; index < bus->device_count; index++) {
         MMIODevice_t *device = &bus->devices[index];
-        if (address < device->base) {
+        if (relative < device->offset) {
             continue;
         }
-        uint64_t relative = address - device->base;
-        if (relative <= device->size && device->size - relative >= 8) {
-            *offset = relative;
+        uint64_t in_device = relative - device->offset;
+        if (in_device <= device->size && device->size - in_device >= 8) {
+            *offset = in_device;
             return device;
         }
     }

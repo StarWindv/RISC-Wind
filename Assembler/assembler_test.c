@@ -330,6 +330,51 @@ int main(void) {
     remove(".temp/asm_test_const64.asm");
     remove(".temp/asm_test_const64.img");
 
+    const char *addr64_source =
+        "@[set_locate(target=0x100)]\n"
+        "@[code]\n"
+        "entry:\n"
+        "    ADDR high_symbol NR1\n"
+        "    HALT\n"
+        "@[set_locate(target=0x200000000)]\n"
+        "@[code]\n"
+        "high_symbol:\n"
+        "    HALT\n";
+    test_check(write_text_file(".temp/asm_test_addr64.asm", addr64_source), "write 64-bit ADDR source");
+    error[0] = '\0';
+    bool addr64_ok = assembler_assemble_file(".temp/asm_test_addr64.asm", ".temp/asm_test_addr64.img", NULL, error, sizeof(error));
+    test_check(addr64_ok, "assemble 64-bit ADDR above 4 GiB");
+    if (addr64_ok) {
+        size_t addr_image_size = 0;
+        uint8_t *addr_image = read_whole_file(".temp/asm_test_addr64.img", &addr_image_size);
+        CPU_t *addr_cpu = calloc(1, sizeof(CPU_t));
+        if (addr_image != NULL && addr_cpu != NULL
+            && cpu_init_with_memory(addr_cpu, 0x300000000ULL, 0x100)) {
+            const uint8_t *addr_code_entry = addr_image + IMAGE_HEADER_SIZE;
+            uint64_t addr_code_offset = read_le64(addr_code_entry + IMAGE_SEGMENT_OFFSET_FILE_OFFSET);
+            uint64_t addr_code_length = read_le64(addr_code_entry + IMAGE_SEGMENT_OFFSET_LENGTH);
+            bool loaded_addr = addr_code_offset + addr_code_length <= addr_image_size
+                && cpu_memory_write(addr_cpu, 0x100, addr_image + addr_code_offset, addr_code_length);
+            test_check(loaded_addr, "load 64-bit ADDR test code");
+            if (loaded_addr) {
+                addr_cpu->reg_s[TPR] = 0x2000;
+                addr_cpu->reg_s[BPR] = 0x2000;
+                run_cpu(addr_cpu);
+                test_check(
+                    addr_cpu->is_halt && !addr_cpu->is_fault && addr_cpu->reg_s[NR1] == 0x200000000ULL,
+                    "ADDR materializes full 64-bit symbol address"
+                );
+            }
+            cpu_destroy(addr_cpu);
+        } else {
+            test_check(false, "allocate resources for 64-bit ADDR test");
+        }
+        free(addr_cpu);
+        free(addr_image);
+    }
+    remove(".temp/asm_test_addr64.asm");
+    remove(".temp/asm_test_addr64.img");
+
     const char *system_source =
         "@[set_locate(target=0x100)]\n"
         "@[code]\n"

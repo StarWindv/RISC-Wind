@@ -158,11 +158,12 @@ message: @[chars(zero_end=true)] "Hello, Wind!"
 ADDR symbol rd
 ```
 
-把符号 `symbol` 的地址装入寄存器 `rd`：
+把符号 `symbol` 的 64-bit 地址装入寄存器 `rd`：
 
-- 单镜像模式下由汇编器直接回填绝对地址. 
-- `windasm -c` 可重定位模式下生成一条低 32 位的绝对地址重定位 (`OBJECT_RELOC_ABS`, width=4) , 由 `windld` 解析. 
-- 当前镜像地址空间按 32-bit 绝对地址处理, `symbol` 应位于镜像可表示的地址范围内. 
+- 汇编器将其展开为 4 条指令: `SSUB rd, rd rd`、`SADD high32, rd rd`、`LSFT 32, rd rd`、`SADD low32, rd rd`.
+- 单镜像模式下由汇编器按标签最终 64-bit 地址分别回填高/低 32 位立即数. 
+- `windasm -c` 可重定位模式下生成两条 4 字节绝对地址重定位: `OBJECT_RELOC_ABS_HIGH` (地址 `>> 32`) 与 `OBJECT_RELOC_ABS_LOW` (地址低 32 位), 由 `windld` 解析. 
+- 支持完整 64-bit 镜像地址空间; 数据字引用符号仍使用 `OBJECT_RELOC_ABS` (`@[byte(8)] symbol` 支持 64-bit). 
 
 ## 4. `LET` 地址表达式变量
 

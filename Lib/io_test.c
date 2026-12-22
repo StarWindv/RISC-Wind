@@ -1,4 +1,5 @@
 #include "../Assembler/assembler.h"
+#include "../CPU/boot.h"
 #include "../CPU/cpu.h"
 #include "../Devices/mmio.h"
 #include "../Devices/terminal.h"
@@ -190,6 +191,12 @@ int main(void) {
         free(cpu);
         return 1;
     }
+    if (!boot_info_write(cpu, 0x20000ULL, 0x180000000ULL)) {
+        free(image);
+        cpu_destroy(cpu);
+        free(cpu);
+        return 1;
+    }
     bool loaded = true;
     for (uint32_t index = 0; index < segment_count && loaded; index++) {
         const uint8_t *segment = image + IMAGE_HEADER_SIZE + (size_t)index * IMAGE_SEGMENT_ENTRY_SIZE;
@@ -215,7 +222,7 @@ int main(void) {
     terminal.write = sink_write;
     TerminalDevice_t terminal_device;
     MMIOBus_t bus;
-    mmio_bus_init(&bus);
+    mmio_bus_init_with_base(&bus, 0x180000000ULL);
     test_check(terminal_device_init(&terminal_device, &terminal), "init terminal device");
     MMIODevice_t terminal_mmio = terminal_device_mmio(&terminal_device);
     test_check(mmio_bus_register(&bus, &terminal_mmio), "register terminal MMIO");

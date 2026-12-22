@@ -109,6 +109,23 @@ int main(void) {
             && value == 1,
         "terminal STATUS MMIO reads ready"
     );
+    MMIOBus_t custom_bus;
+    mmio_bus_init_with_base(&custom_bus, 0x200000000ULL);
+    MMIODevice_t custom_terminal_mmio = terminal_device_mmio(&terminal_device);
+    test_check(
+        mmio_bus_register(&custom_bus, &custom_terminal_mmio)
+            && mmio_bus_contains(&custom_bus, 0x200000000ULL, 8)
+            && !mmio_bus_contains(&custom_bus, MMIO_TERMINAL_BASE, 8)
+            && !mmio_bus_contains(&custom_bus, 0x200010000ULL, 8),
+        "MMIO bus supports a custom 64-bit base"
+    );
+    sink.length = 0;
+    test_check(
+        mmio_bus_write64(&custom_bus, 0x200000000ULL + TERMINAL_MMIO_REGISTER_TX, 'Z') == MMIO_RESULT_OK
+            && sink.length == 1
+            && sink.bytes[0] == 'Z',
+        "custom-base MMIO bus routes terminal TX"
+    );
     test_check(
         mmio_bus_write64(&bus, MMIO_TERMINAL_BASE + 0x20ULL, 0) == MMIO_RESULT_ERROR,
         "terminal rejects unknown MMIO offset"
@@ -243,6 +260,18 @@ int main(void) {
     cpu->reg_s[NR2] = MMIO_TERMINAL_BASE + TERMINAL_MMIO_REGISTER_STATUS;
     run_cpu(cpu);
     test_check(cpu->reg_s[NR3] == 1, "CPU load instruction routes to terminal MMIO status");
+
+    cpu_attach_mmio(cpu, &custom_bus);
+    sink.length = 0;
+    reset_cpu(cpu, 0x100);
+    must_write_word(cpu, 0x100, strai_mmio_inst(NR1, 'K'));
+    must_write_word(cpu, 0x108, MK_INST(NORMAL, BASE, HALT, 0, 0, 0, 0, 0));
+    cpu->reg_s[NR1] = 0x200000000ULL;
+    run_cpu(cpu);
+    test_check(
+        !cpu->is_fault && sink.length == 1 && sink.bytes[0] == 'K',
+        "CPU store instructions route to terminal on custom MMIO base"
+    );
 
     cpu_destroy(cpu);
     free(cpu);

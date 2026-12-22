@@ -82,7 +82,7 @@ bool mmu_io_device_init(MMUIODevice_t *device, MMU_t *mmu) {
 
 MMIODevice_t mmu_io_device_mmio(MMUIODevice_t *device) {
     MMIODevice_t mmio;
-    mmio.base = MMIO_MMU_BASE;
+    mmio.offset = MMIO_MMU_OFFSET;
     mmio.size = MMIO_DEVICE_WINDOW;
     mmio.context = device;
     mmio.read = mmu_io_read;

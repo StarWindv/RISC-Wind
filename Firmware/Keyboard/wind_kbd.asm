@@ -23,7 +23,8 @@
 // NR1 = byte. Clobbers MR only. Preserves NR1.
 wind_kbd_put_byte:
     SSUB MR, MR MR
-    SADD 0x10000000, MR MR
+    SADD 0x18, MR MR
+    LOAD MR MR
     STR NR1 MR
     JMP LR
 
@@ -54,15 +55,16 @@ wind_kbd_store_byte:
 @[export]
 wind_kbd_init:
     SSUB MR, MR MR
-    SADD 0x10004000, MR MR
-    SADD 0x10, MR NR1
+    SADD 0x18, MR MR
+    LOAD MR MR
+    SADD 0x4000, MR NR1
+    SADD 0x10, NR1 NR1
     SSUB NR2, NR2 NR2
     SADD 7, NR2 NR2
     STR NR2 NR1
 
-    SSUB MR, MR MR
-    SADD 0x10003000, MR MR
-    SADD 8, MR NR1
+    SADD 0x3000, MR NR1
+    SADD 8, NR1 NR1
     LOAD NR1 NR2
     NANDT NR2, NR2 NR2
     SSUB NR3, NR3 NR3
@@ -70,7 +72,7 @@ wind_kbd_init:
     NANDT NR3, NR3 NR3
     NANDT NR2, NR3 NR2
     STR NR2 NR1
-    SADD 0x10, MR NR1
+    SADD 0x3010, MR NR1
     SSUB NR2, NR2 NR2
     SADD 8, NR2 NR2
     STR NR2 NR1
@@ -79,7 +81,9 @@ wind_kbd_init:
 @[export]
 wind_kbd_poll:
     SSUB MR, MR MR
-    SADD 0x10004000, MR MR
+    SADD 0x18, MR MR
+    LOAD MR MR
+    SADD 0x4000, MR MR
     SADD 8, MR NR2
     LOAD NR2 NR1
     LSFT 63, NR1 NR1
@@ -95,7 +99,9 @@ wind_kbd_poll_empty:
 @[export]
 wind_kbd_getc:
     SSUB MR, MR MR
-    SADD 0x10004000, MR MR
+    SADD 0x18, MR MR
+    LOAD MR MR
+    SADD 0x4000, MR MR
 wind_kbd_getc_wait:
     SADD 8, MR NR2
     LOAD NR2 NR1

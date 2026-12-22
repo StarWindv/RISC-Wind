@@ -183,7 +183,7 @@ void clock_device_attach_interrupt_controller(ClockDevice_t *device, InterruptCo
 
 MMIODevice_t clock_device_mmio(ClockDevice_t *device) {
     MMIODevice_t mmio;
-    mmio.base = MMIO_CLOCK_BASE;
+    mmio.offset = MMIO_CLOCK_OFFSET;
     mmio.size = MMIO_DEVICE_WINDOW;
     mmio.context = device;
     mmio.read = clock_mmio_read;

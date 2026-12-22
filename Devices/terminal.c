@@ -65,7 +65,7 @@ bool terminal_device_init(TerminalDevice_t *device, Terminal_t *terminal) {
 
 MMIODevice_t terminal_device_mmio(TerminalDevice_t *device) {
     MMIODevice_t mmio;
-    mmio.base = MMIO_TERMINAL_BASE;
+    mmio.offset = MMIO_TERMINAL_OFFSET;
     mmio.size = MMIO_DEVICE_WINDOW;
     mmio.context = device;
     mmio.read = terminal_mmio_read;

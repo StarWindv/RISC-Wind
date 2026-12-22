@@ -30,7 +30,8 @@
 @[export]
 wind_putc:
     SSUB MR, MR MR
-    SADD 0x10000000, MR MR
+    SADD 0x18, MR MR
+    LOAD MR MR
     STR NR1 MR
     JMP LR
 
@@ -39,7 +40,8 @@ wind_putc:
 @[export]
 wind_puts:
     SSUB NR7, NR7 NR7
-    SADD 0x10000000, NR7 NR7
+    SADD 0x18, NR7 NR7
+    LOAD NR7 NR7
 wind_puts_loop:
     LRSFT 3, NR1 NR2          // NR2 = pointer >> 3
     LSFT 3, NR2 NR2           // NR2 = pointer & ~7 (aligned word address)
@@ -63,7 +65,8 @@ wind_puts_done:
 wind_puthex64:
     COPY NR1 NR2
     SSUB NR7, NR7 NR7
-    SADD 0x10000000, NR7 NR7
+    SADD 0x18, NR7 NR7
+    LOAD NR7 NR7
     SSUB NR3, NR3 NR3
     SADD 16, NR3 NR3
 wind_puthex64_loop:
@@ -98,7 +101,8 @@ wind_putdec_div:
     JNZ NR1 wind_putdec_div
 
     SSUB NR2, NR2 NR2
-    SADD 0x10000000, NR2 NR2  // terminal TX address
+    SADD 0x18, NR2 NR2        // boot info: mmio_base
+    LOAD NR2 NR2              // terminal TX address (offset 0)
 wind_putdec_out:
     SSUB NR7, 8 NR7
     LOAD NR7 NR3              // load digit from buffer

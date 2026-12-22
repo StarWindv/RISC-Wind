@@ -1,4 +1,5 @@
 #include "./boot.h"
+#include "../Devices/mmio.h"
 #include "../Image/image_format.h"
 
 #include <stdio.h>
@@ -9,7 +10,12 @@
 #define TEST_BAD_CONFIG_PATH ".temp/boot_test_bad_config.bin"
 #define TEST_KEYBOARD_CONFIG_PATH ".temp/boot_test_keyboard_config.bin"
 #define TEST_BAD_KEYBOARD_CONFIG_PATH ".temp/boot_test_bad_keyboard_config.bin"
+#define TEST_MMIO_CONFIG_PATH ".temp/boot_test_mmio_config.bin"
+#define TEST_BAD_MMIO_CONFIG_PATH ".temp/boot_test_bad_mmio_config.bin"
+#define TEST_LARGE_CONFIG_PATH ".temp/boot_test_large_config.bin"
 #define TEST_BOOTLOADER_PATH ".temp/boot_test_bootloader.bin"
+#define TEST_CUSTOM_MMIO_BASE 0x200000000ULL
+#define TEST_LARGE_MEMORY_SIZE 0x1000000000ULL
 #define TEST_MEMORY_SIZE 0x4000ULL
 #define TEST_RESET_VECTOR 0x200ULL
 #define TEST_BOOTLOADER_LOAD_ADDRESS 0x200ULL
@@ -56,13 +62,22 @@ static bool write_file(const char *path, const uint8_t *data, size_t size) {
     return ok;
 }
 
+static uint64_t read_le64(const uint8_t *source) {
+    uint64_t value = 0;
+    for (unsigned int index = 0; index < 8; index++) {
+        value |= (uint64_t)source[index] << (index * 8);
+    }
+    return value;
+}
+
 static bool build_config(
     const char *path,
     uint64_t memory_size,
     uint64_t reset_vector,
     uint64_t bootloader_load_address,
     const char *bootloader_path,
-    const char *keyboard_firmware_path
+    const char *keyboard_firmware_path,
+    uint64_t mmio_base
 ) {
     uint8_t bytes[BOOT_CONFIG_SIZE];
     memset(bytes, 0, sizeof(bytes));
@@ -81,6 +96,7 @@ static bool build_config(
         }
         memcpy(bytes + BOOT_CONFIG_OFFSET_KEYBOARD_FIRMWARE_PATH, keyboard_firmware_path, keyboard_length);
     }
+    write_le64(bytes + BOOT_CONFIG_OFFSET_MMIO_BASE, mmio_base);
     return write_file(path, bytes, sizeof(bytes));
 }
 
@@ -89,6 +105,9 @@ int main(void) {
     remove(TEST_BAD_CONFIG_PATH);
     remove(TEST_KEYBOARD_CONFIG_PATH);
     remove(TEST_BAD_KEYBOARD_CONFIG_PATH);
+    remove(TEST_MMIO_CONFIG_PATH);
+    remove(TEST_BAD_MMIO_CONFIG_PATH);
+    remove(TEST_LARGE_CONFIG_PATH);
     remove(TEST_BOOTLOADER_PATH);
 
     uint8_t code[TEST_CODE_SIZE];
@@ -138,7 +157,8 @@ int main(void) {
             TEST_RESET_VECTOR,
             TEST_BOOTLOADER_LOAD_ADDRESS,
             TEST_BOOTLOADER_PATH,
-            NULL
+            NULL,
+            0
         ),
         "write config binary"
     );
@@ -152,8 +172,9 @@ int main(void) {
             && loader.config.reset_vector == TEST_RESET_VECTOR
             && loader.config.bootloader_load_address == TEST_BOOTLOADER_LOAD_ADDRESS
             && strcmp(loader.config.bootloader_path, TEST_BOOTLOADER_PATH) == 0
-            && loader.config.keyboard_firmware_path[0] == '\0',
-        "parsed config fields match and old config leaves keyboard firmware empty"
+            && loader.config.keyboard_firmware_path[0] == '\0'
+            && loader.config.mmio_base == MMIO_BASE,
+        "parsed config fields match and old config defaults mmio_base to legacy value"
     );
     test_check(
         build_config(
@@ -162,7 +183,8 @@ int main(void) {
             TEST_RESET_VECTOR,
             TEST_BOOTLOADER_LOAD_ADDRESS,
             TEST_BOOTLOADER_PATH,
-            "firmware/keyboard.img"
+            "firmware/keyboard.img",
+            0
         ),
         "write config with keyboard firmware path"
     );
@@ -228,6 +250,17 @@ int main(void) {
         }
         test_check(bss_zero, "BootLoader BSS segment is zero initialized");
 
+        uint8_t readback_info[BOOT_INFO_SIZE];
+        bool info_ok = cpu_memory_read(cpu, BOOT_INFO_ADDRESS, readback_info, sizeof(readback_info));
+        test_check(
+            info_ok
+                && memcmp(readback_info + BOOT_INFO_OFFSET_MAGIC, "WINDBOOT", 8) == 0
+                && read_le64(readback_info + BOOT_INFO_OFFSET_MEMORY_SIZE) == TEST_MEMORY_SIZE
+                && read_le64(readback_info + BOOT_INFO_OFFSET_MMIO_BASE) == MMIO_BASE
+                && read_le64(readback_info + BOOT_INFO_OFFSET_MMIO_SIZE) == MMIO_REGION_SIZE,
+            "booter writes boot information block with default mmio_base"
+        );
+
         uint8_t byte = 0;
         test_check(cpu_memory_read(cpu, TEST_MEMORY_SIZE, &byte, 1) == false, "memory beyond configured size rejected");
         cpu_destroy(cpu);
@@ -236,12 +269,78 @@ int main(void) {
 
     test_check(
         build_config(
+            TEST_MMIO_CONFIG_PATH,
+            TEST_LARGE_MEMORY_SIZE,
+            TEST_RESET_VECTOR,
+            TEST_BOOTLOADER_LOAD_ADDRESS,
+            TEST_BOOTLOADER_PATH,
+            NULL,
+            TEST_CUSTOM_MMIO_BASE
+        ),
+        "write config with 64-bit mmio_base and 64 GiB memory"
+    );
+    BooterLoader_t custom_loader;
+    memset(&custom_loader, 0, sizeof(custom_loader));
+    test_check(
+        booter_init(&custom_loader, TEST_MMIO_CONFIG_PATH)
+            && custom_loader.config.mmio_base == TEST_CUSTOM_MMIO_BASE
+            && custom_loader.config.memory_size == TEST_LARGE_MEMORY_SIZE,
+        "custom 64-bit mmio_base and large memory parsed from config"
+    );
+    CPU_t *large_cpu = booter_boot(&custom_loader);
+    test_check(large_cpu != NULL, "booter boots 64 GiB sparse machine with custom mmio_base");
+    if (large_cpu != NULL) {
+        uint8_t readback_info[BOOT_INFO_SIZE];
+        bool info_ok = cpu_memory_read(large_cpu, BOOT_INFO_ADDRESS, readback_info, sizeof(readback_info));
+        test_check(
+            info_ok
+                && read_le64(readback_info + BOOT_INFO_OFFSET_MEMORY_SIZE) == TEST_LARGE_MEMORY_SIZE
+                && read_le64(readback_info + BOOT_INFO_OFFSET_MMIO_BASE) == TEST_CUSTOM_MMIO_BASE,
+            "boot information block exposes custom mmio_base and memory size"
+        );
+        uint8_t marker[8] = { 9, 8, 7, 6, 5, 4, 3, 2 };
+        uint8_t marker_readback[8] = { 0 };
+        bool high_wrote = cpu_memory_write(large_cpu, 0x0000000800000000ULL, marker, sizeof(marker));
+        bool high_read = cpu_memory_read(large_cpu, 0x0000000800000000ULL, marker_readback, sizeof(marker_readback));
+        test_check(
+            high_wrote && high_read && memcmp(marker, marker_readback, sizeof(marker)) == 0,
+            "sparse memory beyond 4 GiB is readable and writable"
+        );
+        test_check(
+            large_cpu->mmu.page_count == 2,
+            "large memory is allocated sparsely only for touched pages"
+        );
+        cpu_destroy(large_cpu);
+        free(large_cpu);
+    }
+
+    test_check(
+        build_config(
+            TEST_BAD_MMIO_CONFIG_PATH,
+            TEST_MEMORY_SIZE,
+            TEST_RESET_VECTOR,
+            TEST_BOOTLOADER_LOAD_ADDRESS,
+            TEST_BOOTLOADER_PATH,
+            NULL,
+            0x10000800ULL
+        ),
+        "write config with misaligned mmio_base"
+    );
+    BootConfig_t rejected_mmio_config;
+    test_check(
+        !booter_load_config(TEST_BAD_MMIO_CONFIG_PATH, &rejected_mmio_config),
+        "reject misaligned mmio_base"
+    );
+
+    test_check(
+        build_config(
             TEST_BAD_CONFIG_PATH,
             TEST_MEMORY_SIZE,
             TEST_RESET_VECTOR + 1,
             TEST_BOOTLOADER_LOAD_ADDRESS,
             TEST_BOOTLOADER_PATH,
-            NULL
+            NULL,
+            0
         ),
         "write misaligned config"
     );
@@ -252,6 +351,9 @@ int main(void) {
     remove(TEST_BAD_CONFIG_PATH);
     remove(TEST_KEYBOARD_CONFIG_PATH);
     remove(TEST_BAD_KEYBOARD_CONFIG_PATH);
+    remove(TEST_MMIO_CONFIG_PATH);
+    remove(TEST_BAD_MMIO_CONFIG_PATH);
+    remove(TEST_LARGE_CONFIG_PATH);
     remove(TEST_BOOTLOADER_PATH);
 
     if (failures != 0) {

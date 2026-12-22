@@ -47,7 +47,10 @@ static bool write_cpu_word(CPU_t *cpu, uint64_t address, uint64_t word) {
 int main(void) {
     MMU_t mmu;
     test_check(mmu_init(&mmu, 0x4000), "dynamic MMU allocation");
-    test_check(mmu.size == 0x4000 && mmu.buffer != NULL, "MMU size matches configured allocation");
+    test_check(
+        mmu.size == 0x4000 && mmu.page_count == 0 && mmu.pages == NULL,
+        "MMU size matches configured allocation and starts with sparse pages"
+    );
     test_check(!mmu_add_region(&mmu, 0x3FF0, 0x20, MMU_PERM_READ), "MMU rejects region beyond allocation");
     test_check(mmu_add_region(&mmu, 0x100, 0x100, MMU_PERM_READ | MMU_PERM_EXECUTE), "add RX region");
     test_check(mmu_add_region(&mmu, 0x300, 0x100, MMU_PERM_READ | MMU_PERM_WRITE), "add RW region");
@@ -70,6 +73,39 @@ int main(void) {
     mmu_clear_regions(&mmu);
     test_check(mmu.region_count == 0, "MMU clear regions");
     mmu_destroy(&mmu);
+
+    MMU_t sparse_mmu;
+    test_check(mmu_init(&sparse_mmu, UINT64_MAX), "MMU accepts full 64-bit address space");
+    uint8_t high_pattern[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    uint8_t high_readback[8] = { 0 };
+    bool high_wrote = mmu_write_bytes(&sparse_mmu, 0x0000FFFFFFFFF000ULL, high_pattern, sizeof(high_pattern));
+    mmu_read_bytes(&sparse_mmu, 0x0000FFFFFFFFF000ULL, high_readback, sizeof(high_readback));
+    test_check(
+        high_wrote
+            && memcmp(high_pattern, high_readback, sizeof(high_pattern)) == 0
+            && sparse_mmu.page_count == 1,
+        "sparse MMU reads and writes a page near the 64-bit top"
+    );
+    uint8_t cross_pattern[16];
+    for (unsigned int index = 0; index < sizeof(cross_pattern); index++) {
+        cross_pattern[index] = (uint8_t)(0x80U + index);
+    }
+    uint8_t cross_readback[16] = { 0 };
+    bool cross_wrote = mmu_write_bytes(&sparse_mmu, 0x0FF8ULL, cross_pattern, sizeof(cross_pattern));
+    mmu_read_bytes(&sparse_mmu, 0x0FF8ULL, cross_readback, sizeof(cross_readback));
+    test_check(
+        cross_wrote
+            && memcmp(cross_pattern, cross_readback, sizeof(cross_pattern)) == 0
+            && sparse_mmu.page_count == 3,
+        "sparse MMU handles accesses crossing page boundaries"
+    );
+    test_check(
+        mmu_add_region(&sparse_mmu, 0, UINT64_MAX, MMU_PERM_READ | MMU_PERM_WRITE)
+            && mmu_check_access(&sparse_mmu, 0x0000FFFFFFFFF000ULL, 8, MMU_PERM_READ)
+            && !mmu_check_access(&sparse_mmu, 0x0000FFFFFFFFF000ULL, 8, MMU_PERM_EXECUTE),
+        "MMU registers and checks a region covering the full 64-bit address space"
+    );
+    mmu_destroy(&sparse_mmu);
 
     MMU_t io_mmu;
     mmu_init(&io_mmu, 0x4000);

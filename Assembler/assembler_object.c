@@ -135,7 +135,15 @@ bool asm_write_object(struct Assembler *a, const char *output_path) {
         struct ObjectRelocationEntry *entry = &relocations[relocation_count++];
         memset(entry, 0, sizeof(*entry));
         entry->section_index = section_index;
-        entry->type = fixup->kind == ASM_FIXUP_JUMP ? OBJECT_RELOC_JUMP : OBJECT_RELOC_ABS;
+        if (fixup->kind == ASM_FIXUP_JUMP) {
+            entry->type = OBJECT_RELOC_JUMP;
+        } else if (fixup->kind == ASM_FIXUP_DATA_LOW) {
+            entry->type = OBJECT_RELOC_ABS_LOW;
+        } else if (fixup->kind == ASM_FIXUP_DATA_HIGH) {
+            entry->type = OBJECT_RELOC_ABS_HIGH;
+        } else {
+            entry->type = OBJECT_RELOC_ABS;
+        }
         entry->offset = fixup->byte_offset;
         entry->symbol_index = symbol_index;
         entry->width = fixup->width == 0 ? 8U : fixup->width;

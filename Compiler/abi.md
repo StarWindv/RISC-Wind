@@ -121,7 +121,7 @@ JMP target          // 间接调用使用 JMP NRx
 
 - 编译器生成的函数不包含特权级切换逻辑, 也不决定自己运行在哪个态: BootLoader 以 Supervisor 态进入
   下一阶段程序; 内核设置 `EPC`、`STATUS.PMODE=0` 后执行 `ERET` 才会进入 User 态. 
-- 全部 MMIO 访问 (包括终端 `0x10000000`) 只允许 Supervisor 态; User 态 C 程序访问会触发 MMIO 异常
+- 全部 MMIO 访问 (包括终端 TX) 只允许 Supervisor 态; User 态 C 程序访问会触发 MMIO 异常
    (向量 3) . `Lib/wind_io.asm` 的 `wind_puts`/`wind_putc` 等函数直接写终端 MMIO, 因此只能由 Supervisor
    (内核或内核的 trap 处理代码) 调用; User 态 C 程序必须通过 `TRAP SOFT` 等 trap 由内核代为输出, 
   系统调用编号和调用约定由内核自行定义, 不属于本 ABI. 
@@ -150,8 +150,8 @@ RWINDIMG (.img)          <- 或 windasm -c 生成 RWINDOBJ 后由 windld 链接
 - LLVM IR 优化 (`-O2`、`-O3`、`opt -O2`) 发生在 `clang`/`opt` 阶段; `windllc-llvm` 负责目标相关
   指令选择、寄存器分配和 WindAssembly 文本发射. 
 - `windllc-llvm` 生成的是 WindAssembly 文本, 不是 ELF; 需要再经 `windasm` 汇编为 `RWINDIMG`. 
-- 全局变量和字符串常量由后端输出到 `@[code]`/`@[data]` 段; 全局地址通过 `ADDR` 伪指令和绝对地址重定位解析
-   (当前镜像地址空间按 32-bit 绝对地址处理) . 
+- 全局变量和字符串常量由后端输出到 `@[code]`/`@[data]` 段; 全局地址通过 `ADDR` 伪指令和 64-bit 绝对地址重定位解析
+   (高低 32 位分别重定位, 支持完整 64-bit 镜像地址空间) . 
 - 后端自动输出若干模块内辅助函数: 
   - `__wind_rt_mul64`、`__wind_rt_udiv64`、`__wind_rt_umod64`、`__wind_rt_sdiv64`、`__wind_rt_smod64`、`__wind_rt_ashr64`
     用于 64-bit 乘、除、取余和算术右移; 
@@ -177,7 +177,7 @@ RWINDIMG (.img)          <- 或 windasm -c 生成 RWINDOBJ 后由 windld 链接
 - 按值传递/返回结构体或联合体、聚合类型的 `byval`/`sret`; 
 - 非空内联汇编、异常处理、调试信息; 
 - 子字访问依赖自然对齐, 非对齐 packed 访问未实现跨字慢路径; 
-- `ADDR`/全局地址重定位按 32-bit 镜像地址空间处理, 不支持 PIC、线程局部存储. 
+- `ADDR`/全局地址重定位支持完整 64-bit 镜像地址空间, 不支持 PIC、线程局部存储. 
 
 ## 7. 手写汇编与 C 互操作要点
 

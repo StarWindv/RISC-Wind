@@ -16,7 +16,10 @@ start:
     SADD 0x2000, MR BPR
 
     // clock frequency = 1000000 Hz, enable (no stage log)
-    SADD 0x10001000, MR NR1
+    // boot info at 0x0000: mmio_base at offset 0x18
+    SADD 0x18, MR NR1
+    LOAD NR1 NR1
+    SADD 0x1000, NR1 NR1
     SADD 1000000, MR NR2
     STR NR2 NR1
     SADD NR1, 8 NR1
@@ -225,14 +228,17 @@ copy_words:
     JMP register_segment
 
 register_segment:
-    // MMU IO at 0x10002000: START, LENGTH, PERMISSIONS, COMMAND ADD
+    // MMU IO at mmio_base + 0x2000: START, LENGTH, PERMISSIONS, COMMAND ADD
+    SADD 0x18, MR NRA
+    LOAD NRA NRA
+    SADD 0x2000, NRA NRA
     SADD 0x7018, MR NR7
     LOAD NR7 NR4
-    SADD 0x10002000, MR NR7
+    COPY NRA NR7
     STR NR4 NR7
     SADD 0x7020, MR NR7
     LOAD NR7 NR4
-    SADD 0x10002008, MR NR7
+    SADD NRA, 8 NR7
     STR NR4 NR7
     SADD 0x7030, MR NR7
     LOAD NR7 NR4
@@ -245,10 +251,10 @@ register_segment:
     LRSFT 63, NR6 NR6
     LSFT 3, NR6 NR6
     SADD NR5, NR6 NR5
-    SADD 0x10002010, MR NR7
+    SADD NRA, 0x10 NR7
     STR NR5 NR7
     SADD 1, MR NR4
-    SADD 0x10002018, MR NR7
+    SADD NRA, 0x18 NR7
     STR NR4 NR7
     JMP segment_loop
 
@@ -272,7 +278,8 @@ boot_entry:
 // putstr: NR1 = compact byte string address (zero-terminated)
 // clobbers NR1, NR2, NR3, NR4; preserves LR and other registers
 putstr:
-    SADD 0x10000000, MR NR3
+    SADD 0x18, MR NR3
+    LOAD NR3 NR3
 putstr_loop:
     LRSFT 3, NR1 NR2
     LSFT 3, NR2 NR2

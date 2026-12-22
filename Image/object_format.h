@@ -19,6 +19,8 @@
 
 #define OBJECT_RELOC_ABS 1U
 #define OBJECT_RELOC_JUMP 2U
+#define OBJECT_RELOC_ABS_LOW 3U
+#define OBJECT_RELOC_ABS_HIGH 4U
 
 enum ObjectHeaderOffset {
     OBJECT_HEADER_OFFSET_MAGIC = 0x00,

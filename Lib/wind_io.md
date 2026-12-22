@@ -7,29 +7,32 @@
 
 ## 1. 外部终端输出 (MMIO) 
 
-终端设备映射在 MMIO 窗口: 
+终端设备映射在 MMIO 窗口基址的偏移 0 处. MMIO 基址来自 `config.bin` 的 `mmio_base` (默认 `0x10000000`),
+由 BooterLoader 写入 guest 物理地址 `0x0000` 的启动信息块: `0x18` 处为 `mmio_base`, `0x10` 处为 `memory_size`.
+BootLoader 与 `wind_io.asm` 均从 `0x18` 读取实际基址: 
 
-| 寄存器   | 地址         | 访问 | 说明                                                      |
-|----------|--------------|------|-----------------------------------------------------------|
-| `TX`     | `0x10000000` | 写   | 写入 64-bit 值, 低 8-bit 作为一个字符输出到宿主机标准输出 |
-| `STATUS` | `0x10000008` | 读   | 当前实现中 bit0 恒为 1, 表示可发送                        |
+| 寄存器   | 地址               | 访问 | 说明                                                      |
+|----------|--------------------|------|-----------------------------------------------------------|
+| `TX`     | `mmio_base + 0x00` | 写   | 写入 64-bit 值, 低 8-bit 作为一个字符输出到宿主机标准输出 |
+| `STATUS` | `mmio_base + 0x08` | 读   | 当前实现中 bit0 恒为 1, 表示可发送                        |
 
 终端是 **只写输出设备**: 没有接收寄存器, 读 `TX` 会得到设备错误. CPU 对 MMIO 只支持 64-bit
 对齐访存, 因此必须用 `STR`/`STRAI` 进行 64-bit 写入. 
 
-> **权限限制**: 终端 MMIO 只允许 Supervisor 访问. User 态写 `0x10000000` 会触发 MMIO 异常 (向量 3) ; 
+> **权限限制**: 终端 MMIO 只允许 Supervisor 访问. User 态写终端 MMIO 会触发 MMIO 异常 (向量 3) ; 
 > User 程序不能直接使用本文的终端输出, 必须通过 `TRAP SOFT` 等 trap 请求内核代为输出. 
 > 下面所有终端输出示例以及 `wind_io.asm` 中的函数都假定当前运行在 **Supervisor 态**
 >  (独立 Supervisor 程序、内核或内核的系统调用处理代码) . 
 
-不依赖 `MR` 初值的最简写法: 
+从启动信息块读取基址的最简写法: 
 
 ```asm
 @[set_locate(target=0x8000)]
 @[code]
 _start:
     SSUB NR1, NR1 NR1         // NR1 = 0
-    SADD 0x10000000, NR1 NR1  // NR1 = 终端 TX 地址
+    SADD 0x18, NR1 NR1        // 启动信息块: mmio_base 字段
+    LOAD NR1 NR1              // NR1 = 终端 TX 地址
     STRAI 3, 72 NR1           // 写入 64-bit 值 72 ('H') , 终端取低 8-bit
     HALT
 ```
@@ -40,11 +43,13 @@ _start:
 - 也可以把字符放在寄存器中再用 `STR reg addr` 输出; 终端忽略高位, 只取低 8-bit. 
 - `MR` 复位为 0, 但它是普通寄存器, BootLoader 或函数调用后不要假设它仍为 0; 
   需要构造地址时先清零一个临时寄存器再 `SADD`. 
-- 如果要显式检查设备就绪, 可以读取 `0x10000008` 并检查 bit0: 
+- 如果要显式检查设备就绪, 可以读取 `mmio_base + 0x08` 并检查 bit0 (先用 `0x18` 取得基址): 
 
 ```asm
     SSUB NR2, NR2 NR2
-    SADD 0x10000008, NR2 NR2
+    SADD 0x18, NR2 NR2
+    LOAD NR2 NR2              // NR2 = mmio_base
+    SADD 8, NR2 NR2
     LOAD NR2 NR3              // NR3 = STATUS
     // 测试 NR3 的 bit0
 ```
@@ -124,21 +129,24 @@ byte    = (mem64[aligned] >> bitoff) & 0xFF
 
 ## 3. 其他 MMIO 设备
 
-MMIO 基址为 `0x10000000`, 每个设备窗口 `0x1000` 字节: 
+MMIO 窗口基址为 `mmio_base` (默认 `0x10000000`, 可在 `config.bin` 配置, guest 从启动信息块 `0x18` 读取),
+窗口总长 `0x10000` 字节, 每个设备窗口 `0x1000` 字节 (下表偏移均相对于基址):
 
-| 基址         | 设备              | 寄存器偏移                                                                                          |
-|--------------|-------------------|-----------------------------------------------------------------------------------------------------|
-| `0x10000000` | 终端 `Terminal`   | `0x00 TX`、`0x08 STATUS`                                                                            |
-| `0x10001000` | 时钟 `Clock`      | `0x00 FREQUENCY`、`0x08 CONTROL`、`0x10 TICKS`、`0x18 COMPARE`                                      |
-| `0x10002000` | MMU 配置          | `0x00 START`、`0x08 LENGTH`、`0x10 PERMISSIONS`、`0x18 COMMAND`、`0x20 STATUS`、`0x28 REGION_COUNT` |
-| `0x10003000` | 中断控制器 `INTC` | `0x00 PENDING`、`0x08 ENABLE`、`0x10 CLEAR`、`0x18 TRIGGER`                                         |
-| `0x10004000` | 键盘控制器        | `0x00 DATA`、`0x08 STATUS`、`0x10 CONTROL`                                                          |
+| 基址 + 偏移   | 设备              | 寄存器偏移                                                                                          |
+|---------------|-------------------|-----------------------------------------------------------------------------------------------------|
+| `+0x0000`     | 终端 `Terminal`   | `0x00 TX`、`0x08 STATUS`                                                                            |
+| `+0x1000`     | 时钟 `Clock`      | `0x00 FREQUENCY`、`0x08 CONTROL`、`0x10 TICKS`、`0x18 COMPARE`                                      |
+| `+0x2000`     | MMU 配置          | `0x00 START`、`0x08 LENGTH`、`0x10 PERMISSIONS`、`0x18 COMMAND`、`0x20 STATUS`、`0x28 REGION_COUNT` |
+| `+0x3000`     | 中断控制器 `INTC` | `0x00 PENDING`、`0x08 ENABLE`、`0x10 CLEAR`、`0x18 TRIGGER`                                         |
+| `+0x4000`     | 键盘控制器        | `0x00 DATA`、`0x08 STATUS`、`0x10 CONTROL`                                                          |
 
 例如初始化时钟并使能: 
 
 ```asm
     SSUB MR, MR MR
-    SADD 0x10001000, MR MR
+    SADD 0x18, MR MR
+    LOAD MR MR                // MR = mmio_base
+    SADD 0x1000, MR MR
     SSUB NR1, NR1 NR1
     SADD 1000000, NR1 NR1
     STR NR1 MR                // FREQUENCY = 1000000
@@ -161,7 +169,7 @@ CPU 没有文件系统; 外部持久存储通过 SSD 块设备完成:
   `status_reg` 指向的 8 字节内存由设备写回完成状态; 程序轮询该状态直到非 0. 
 - `Firmware/BootLoader/bootloader.asm` 演示了如何轮询状态、从块设备复制镜像段并登记 MMU 权限; 
   主机侧如何构造 SSD 镜像见根目录 `README.md` 的“在完整模拟器上运行程序”. 
-- 键盘输入通过独立的键盘控制器 (`0x10004000`) 完成, 见 [`../Firmware/Keyboard/wind_kbd.md`](../Firmware/Keyboard/wind_kbd.md) ;
+- 键盘输入通过独立的键盘控制器 (`mmio_base + 0x4000`) 完成, 见 [`../Firmware/Keyboard/wind_kbd.md`](../Firmware/Keyboard/wind_kbd.md) ;
   其他输入仍可从内存常驻数据、BootLoader 预置区域或 SSD 块读取. 
 
 ## 5. 汇编 I/O 库 `Lib/wind_io.asm`
@@ -425,7 +433,7 @@ ERET                       // NIP=user_entry, MODE=User, IE=PIE=1
 
 | 项目                           | Supervisor      | User                                         |
 |--------------------------------|-----------------|----------------------------------------------|
-| 终端 `TX` 输出 (`0x10000000`)  | 允许            | **拒绝**, 触发 MMIO 异常 (向量 3)            |
+| 终端 `TX` 输出 (`mmio_base+0x00`) | 允许         | **拒绝**, 触发 MMIO 异常 (向量 3)            |
 | 其他 MMIO (时钟/MMU/INTC/键盘) | 允许            | **拒绝**, 触发 MMIO 异常                     |
 | `CSR GET/SET/XCHG`、`ERET`     | 允许            | **非法指令异常** (向量 1)                    |
 | 访问带 `USER` 且权限匹配的 RAM | 允许            | 允许                                         |
@@ -434,7 +442,7 @@ ERET                       // NIP=user_entry, MODE=User, IE=PIE=1
 
 其他限制: 
 
-- 终端只提供输出 (`TX`/`STATUS`) , 没有输入寄存器; 键盘输入走 `0x10004000` 的键盘控制器 (`Firmware/Keyboard/wind_kbd.asm`) ;
+- 终端只提供输出 (`TX`/`STATUS`) , 没有输入寄存器; 键盘输入走 `mmio_base+0x4000` 的键盘控制器 (`Firmware/Keyboard/wind_kbd.asm`) ;
 - MMIO 必须 64-bit 对齐访问, 终端只使用写入值的低 8-bit; 
 - 当前系统没有实现内核、`VECTOR_BASE` 初始化、系统调用编号约定和进程调度器; 
   现有示例程序都直接以 Supervisor 态运行, 后续内核可基于上述 `ERET`/trap/上下文保存机制实现

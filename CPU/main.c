@@ -102,7 +102,7 @@ int main(int argc, char **argv) {
     HostKeyboard_t host_keyboard;
     memset(&host_keyboard, 0, sizeof(host_keyboard));
     MMIOBus_t bus;
-    mmio_bus_init(&bus);
+    mmio_bus_init_with_base(&bus, loader.config.mmio_base);
     terminal_device_init(&terminal_device, &terminal);
     bool clock_initialized = false;
     bool keyboard_initialized = false;

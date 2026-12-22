@@ -22,6 +22,8 @@
 #define ASM_MAX_IMMEDIATE 0xFFFFFFFFULL
 #define ASM_FIXUP_JUMP 0U
 #define ASM_FIXUP_DATA 1U
+#define ASM_FIXUP_DATA_LOW 2U
+#define ASM_FIXUP_DATA_HIGH 3U
 
 enum AssemblerSectionKind {
     SECTION_CODE = 0,

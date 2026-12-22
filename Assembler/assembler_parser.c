@@ -149,7 +149,7 @@ bool asm_process_instruction(struct Assembler *a, char *line) {
                 0))) {
             return false;
         }
-        uint64_t word = asm_mk_scalar(
+        uint64_t high_word = asm_mk_scalar(
             SADD_S,
             0,
             destination_register,
@@ -160,12 +160,46 @@ bool asm_process_instruction(struct Assembler *a, char *line) {
         );
         struct Segment *segment = NULL;
         uint64_t byte_offset = 0;
-        if (!asm_emit_word_capture(a, word, &segment, &byte_offset)) {
+        if (!asm_emit_word_capture(a, high_word, &segment, &byte_offset)) {
+            return false;
+        }
+        if (!asm_add_fixup(
+                a,
+                ASM_FIXUP_DATA_HIGH,
+                segment,
+                byte_offset,
+                0,
+                group[0],
+                0,
+                0,
+                4)) {
+            return false;
+        }
+        if (!asm_emit_instruction(a, asm_mk_scalar(
+                LSFT_S,
+                0,
+                destination_register,
+                destination_register,
+                (uint64_t)asm_imm_len(32),
+                IMM_TAG_ALU_HAS_IMMEDIATE,
+                32))) {
+            return false;
+        }
+        uint64_t low_word = asm_mk_scalar(
+            SADD_S,
+            0,
+            destination_register,
+            destination_register,
+            5,
+            IMM_TAG_ALU_HAS_IMMEDIATE,
+            0
+        );
+        if (!asm_emit_word_capture(a, low_word, &segment, &byte_offset)) {
             return false;
         }
         return asm_add_fixup(
             a,
-            ASM_FIXUP_DATA,
+            ASM_FIXUP_DATA_LOW,
             segment,
             byte_offset,
             0,
@@ -397,6 +431,16 @@ bool asm_patch_fixups(struct Assembler *a) {
                     return false;
                 }
             }
+            uint8_t encoded[8];
+            asm_write_le64(encoded, value);
+            memcpy(fixup->segment->bytes + fixup->byte_offset, encoded, fixup->width);
+            continue;
+        }
+        if (fixup->kind == ASM_FIXUP_DATA_LOW || fixup->kind == ASM_FIXUP_DATA_HIGH) {
+            uint64_t address = label->address + (uint64_t)fixup->addend;
+            uint64_t value = fixup->kind == ASM_FIXUP_DATA_HIGH
+                ? (address >> 32)
+                : (address & 0xFFFFFFFFULL);
             uint8_t encoded[8];
             asm_write_le64(encoded, value);
             memcpy(fixup->segment->bytes + fixup->byte_offset, encoded, fixup->width);

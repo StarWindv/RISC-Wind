@@ -184,7 +184,7 @@ static bool keyboard_controller_mcu_mmio_write(void *context, uint64_t offset, u
 
 static MMIODevice_t keyboard_controller_mcu_mmio(KeyboardController_t *device) {
     MMIODevice_t mmio;
-    mmio.base = KEYBOARD_MCU_MMIO_BASE;
+    mmio.offset = KEYBOARD_MCU_MMIO_OFFSET;
     mmio.size = MMIO_DEVICE_WINDOW;
     mmio.context = device;
     mmio.read = keyboard_controller_mcu_mmio_read;
@@ -404,7 +404,7 @@ bool keyboard_controller_has_firmware(const KeyboardController_t *device) {
 
 MMIODevice_t keyboard_controller_mmio(KeyboardController_t *device) {
     MMIODevice_t mmio;
-    mmio.base = MMIO_KEYBOARD_BASE;
+    mmio.offset = MMIO_KEYBOARD_OFFSET;
     mmio.size = MMIO_DEVICE_WINDOW;
     mmio.context = device;
     mmio.read = keyboard_controller_mmio_read;

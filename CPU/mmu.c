@@ -3,27 +3,135 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define MMU_PAGE_TABLE_INITIAL_CAPACITY 64U
+
+static uint64_t mmu_page_hash(uint64_t key) {
+    key ^= key >> 33;
+    key *= 0xff51afd7ed558ccdULL;
+    key ^= key >> 33;
+    key *= 0xc4ceb9fe1a85ec53ULL;
+    key ^= key >> 33;
+    return key;
+}
+
+static MMUPageTable_t *mmu_page_table_create(size_t capacity) {
+    MMUPageTable_t *table = calloc(1, sizeof(*table));
+    if (table == NULL) {
+        return NULL;
+    }
+    table->entries = calloc(capacity, sizeof(MMUPageEntry_t));
+    if (table->entries == NULL) {
+        free(table);
+        return NULL;
+    }
+    table->capacity = capacity;
+    return table;
+}
+
+static void mmu_page_table_insert(MMUPageTable_t *table, uint64_t key, uint8_t *host) {
+    size_t mask = table->capacity - 1ULL;
+    size_t index = (size_t)(mmu_page_hash(key) & mask);
+    for (;;) {
+        uint64_t existing = __atomic_load_n(&table->entries[index].key, __ATOMIC_RELAXED);
+        if (existing == 0) {
+            __atomic_store_n(&table->entries[index].host, host, __ATOMIC_RELAXED);
+            __atomic_store_n(&table->entries[index].key, key, __ATOMIC_RELEASE);
+            return;
+        }
+        if (existing == key) {
+            return;
+        }
+        index = (index + 1ULL) & mask;
+    }
+}
+
+static bool mmu_page_table_grow(MMU_t *mmu) {
+    MMUPageTable_t *old = __atomic_load_n(&mmu->pages, __ATOMIC_RELAXED);
+    size_t old_capacity = old == NULL ? 0 : old->capacity;
+    size_t new_capacity = old_capacity == 0 ? MMU_PAGE_TABLE_INITIAL_CAPACITY : old_capacity * 2ULL;
+    if (new_capacity < old_capacity || new_capacity > SIZE_MAX / sizeof(MMUPageEntry_t)) {
+        return false;
+    }
+    MMUPageTable_t *table = mmu_page_table_create(new_capacity);
+    if (table == NULL) {
+        return false;
+    }
+    if (old != NULL) {
+        for (size_t index = 0; index < old->capacity; index++) {
+            uint64_t key = __atomic_load_n(&old->entries[index].key, __ATOMIC_RELAXED);
+            if (key == 0) {
+                continue;
+            }
+            uint8_t *host = __atomic_load_n(&old->entries[index].host, __ATOMIC_RELAXED);
+            mmu_page_table_insert(table, key, host);
+        }
+    }
+    table->retired_next = old;
+    __atomic_store_n(&mmu->pages, table, __ATOMIC_RELEASE);
+    return true;
+}
+
+uint8_t *mmu_page_find(const MMU_t *mmu, uint64_t page_number) {
+    if (mmu == NULL) {
+        return NULL;
+    }
+    MMUPageTable_t *table = __atomic_load_n(&mmu->pages, __ATOMIC_ACQUIRE);
+    if (table == NULL || table->capacity == 0) {
+        return NULL;
+    }
+    uint64_t key = page_number + 1ULL;
+    size_t mask = table->capacity - 1ULL;
+    size_t index = (size_t)(mmu_page_hash(key) & mask);
+    for (;;) {
+        uint64_t entry_key = __atomic_load_n(&table->entries[index].key, __ATOMIC_ACQUIRE);
+        if (entry_key == 0) {
+            return NULL;
+        }
+        if (entry_key == key) {
+            return __atomic_load_n(&table->entries[index].host, __ATOMIC_RELAXED);
+        }
+        index = (index + 1ULL) & mask;
+    }
+}
+
+uint8_t *mmu_page_allocate(MMU_t *mmu, uint64_t page_number) {
+    if (mmu == NULL || !mmu->lock_initialized) {
+        return NULL;
+    }
+    EnterCriticalSection(&mmu->page_lock);
+    uint8_t *existing = mmu_page_find(mmu, page_number);
+    if (existing != NULL) {
+        LeaveCriticalSection(&mmu->page_lock);
+        return existing;
+    }
+    MMUPageTable_t *table = __atomic_load_n(&mmu->pages, __ATOMIC_RELAXED);
+    if (table == NULL
+        || mmu->page_count >= table->capacity - table->capacity / 4ULL) {
+        if (!mmu_page_table_grow(mmu)) {
+            LeaveCriticalSection(&mmu->page_lock);
+            return NULL;
+        }
+        table = __atomic_load_n(&mmu->pages, __ATOMIC_RELAXED);
+    }
+    uint8_t *host = calloc(1, (size_t)MMU_PAGE_SIZE);
+    if (host == NULL) {
+        LeaveCriticalSection(&mmu->page_lock);
+        return NULL;
+    }
+    mmu_page_table_insert(table, page_number + 1ULL, host);
+    mmu->page_count++;
+    LeaveCriticalSection(&mmu->page_lock);
+    return host;
+}
+
 bool mmu_init(MMU_t *mmu, uint64_t size) {
-    if (mmu == NULL || size == 0 || size > (uint64_t)SIZE_MAX - 4095ULL) {
+    if (mmu == NULL || size == 0) {
         return false;
     }
     memset(mmu, 0, sizeof(*mmu));
-    uint8_t *buffer = calloc(1, (size_t)size);
-    if (buffer == NULL) {
-        return false;
-    }
-    size_t page_count = (size_t)((size + 4095ULL) / 4096ULL);
-    uint8_t *page_common = malloc(page_count);
-    if (page_common == NULL) {
-        free(buffer);
-        return false;
-    }
-    memset(page_common, MMU_PERM_READ | MMU_PERM_WRITE | MMU_PERM_EXECUTE, page_count);
-    mmu->buffer = buffer;
-    mmu->page_common = page_common;
     mmu->size = size;
-    mmu->page_count = page_count;
-    mmu->region_count = 0;
+    InitializeCriticalSection(&mmu->page_lock);
+    mmu->lock_initialized = true;
     return true;
 }
 
@@ -31,17 +139,74 @@ void mmu_destroy(MMU_t *mmu) {
     if (mmu == NULL) {
         return;
     }
-    free(mmu->buffer);
-    free(mmu->page_common);
-    mmu->buffer = NULL;
-    mmu->page_common = NULL;
-    mmu->size = 0;
+    MMUPageTable_t *current = __atomic_load_n(&mmu->pages, __ATOMIC_RELAXED);
+    MMUPageTable_t *table = current;
+    while (table != NULL) {
+        MMUPageTable_t *next = table->retired_next;
+        if (table == current) {
+            for (size_t index = 0; index < table->capacity; index++) {
+                uint64_t key = __atomic_load_n(&table->entries[index].key, __ATOMIC_RELAXED);
+                if (key != 0) {
+                    free(__atomic_load_n(&table->entries[index].host, __ATOMIC_RELAXED));
+                }
+            }
+        }
+        free(table->entries);
+        free(table);
+        table = next;
+    }
+    if (mmu->lock_initialized) {
+        DeleteCriticalSection(&mmu->page_lock);
+        mmu->lock_initialized = false;
+    }
+    mmu->pages = NULL;
     mmu->page_count = 0;
+    mmu->size = 0;
     mmu->region_count = 0;
 }
 
+void mmu_read_bytes(const MMU_t *mmu, uint64_t address, void *destination, uint64_t length) {
+    uint8_t *output = (uint8_t *)destination;
+    while (length > 0) {
+        uint64_t page_offset = address & MMU_PAGE_MASK;
+        uint64_t chunk = MMU_PAGE_SIZE - page_offset;
+        if (chunk > length) {
+            chunk = length;
+        }
+        uint8_t *page = mmu_page_find(mmu, address >> MMU_PAGE_SHIFT);
+        if (page != NULL) {
+            memcpy(output, page + page_offset, (size_t)chunk);
+        } else {
+            memset(output, 0, (size_t)chunk);
+        }
+        address += chunk;
+        output += chunk;
+        length -= chunk;
+    }
+}
+
+bool mmu_write_bytes(MMU_t *mmu, uint64_t address, const void *source, uint64_t length) {
+    const uint8_t *input = (const uint8_t *)source;
+    while (length > 0) {
+        uint64_t page_offset = address & MMU_PAGE_MASK;
+        uint64_t chunk = MMU_PAGE_SIZE - page_offset;
+        if (chunk > length) {
+            chunk = length;
+        }
+        uint8_t *page = mmu_page_allocate(mmu, address >> MMU_PAGE_SHIFT);
+        if (page == NULL) {
+            return false;
+        }
+        memcpy(page + page_offset, input, (size_t)chunk);
+        address += chunk;
+        input += chunk;
+        length -= chunk;
+    }
+    return true;
+}
+
 bool mmu_add_region(MMU_t *mmu, uint64_t start, uint64_t length, uint32_t permissions) {
-    if (mmu == NULL || mmu->buffer == NULL || length == 0) {
+    if (mmu == NULL || length == 0 || mmu->size == 0) {
         return false;
     }
     if (start > mmu->size || length > mmu->size - start) {
@@ -60,24 +225,12 @@ bool mmu_add_region(MMU_t *mmu, uint64_t start, uint64_t length, uint32_t permis
     region->length = length;
     region->permissions = permissions;
     mmu->region_count++;
-    size_t first_page = (size_t)(start >> 12);
-    size_t last_page = (size_t)((start + length - 1) >> 12);
-    for (size_t page = first_page; page <= last_page; page++) {
-        mmu->page_common[page] &= (uint8_t)permissions;
-    }
     return true;
 }
 
 void mmu_clear_regions(MMU_t *mmu) {
     if (mmu != NULL) {
         mmu->region_count = 0;
-        if (mmu->page_common != NULL) {
-            memset(
-                mmu->page_common,
-                MMU_PERM_READ | MMU_PERM_WRITE | MMU_PERM_EXECUTE,
-                mmu->page_count
-            );
-        }
     }
 }
 

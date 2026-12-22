@@ -372,23 +372,39 @@ HALT: 永久停机, 拦截后续取指; 当前设计不因中断唤醒 HALT.
 
 | 偏移    | 大小 | 字段                      | 说明                                                                  |
 |---------|------|---------------------------|-----------------------------------------------------------------------|
-| `0x000` | 8    | `memory_size`             | CPU 总内存量(字节), `uint64`                                          |
+| `0x000` | 8    | `memory_size`             | CPU 总内存量(字节), `uint64`, 64-bit 地址上界, 稀疏按页分配            |
 | `0x008` | 8    | `reset_vector`            | 复位后 `NIP` 指向地址, 客户机物理字节地址, `uint64`, 8 字节对齐       |
 | `0x010` | 8    | `bootloader_load_address` | BootLoader 装入客户机内存的物理地址, `uint64`, 8 字节对齐             |
 | `0x018` | 8    | 保留                      | 填 0                                                                  |
 | `0x020` | 1024 | `bootloader_path`         | BootLoader 独立文件在真机(Windows)上的路径, UTF-8, NUL 结尾, 剩余补 0 |
 | `0x420` | 512  | `keyboard_firmware_path`  | 键盘控制器固件独立文件路径, UTF-8, NUL 结尾, 剩余补 0; 首字节 0 表示未安装固件 |
-| `0x620` | 480  | 保留                      | 填 0                                                                  |
+| `0x620` | 8    | `mmio_base`               | MMIO 窗口基址, `uint64`, 4 KiB 对齐; 0 表示默认 `0x10000000`          |
+| `0x628` | 472  | 保留                      | 填 0                                                                  |
 
 BooterLoader 使用约定:
- - `memory_size` 需在当前允许的最大值内
+ - `memory_size` 取 1..2^64-1, 作为 64-bit 物理地址上界; 内存稀疏按 4 KiB 页按需分配
  - `reset_vector` 与 `bootloader_load_address` 需 8 字节对齐且位于内存范围内
  - 读取 `bootloader_path` 指向的 Windows 独立文件作为 BootLoader 镜像(与磁盘无关)
- - BootLoader 镜像按 2.6 镜像格式解析; 各段总长度不超过 4kb, 装入范围不得超过 `memory_size`
+ - BootLoader 镜像按 2.6 镜像格式解析; 各段总长度不超过 4kb, 装入范围不得超过 `memory_size`,
+   且不得覆盖启动信息块 (`0x0000..0x003F`)
  - 需有段起始于 `bootloader_load_address`, 且 `reset_vector` 位于某个已加载段内
  - 将各段装入客户机内存(BSS 段清零), 并将 CPU 的 `NIP` 设为 `reset_vector` 后启动
  - `keyboard_firmware_path` 由模拟器在初始化键盘控制器时使用; 首字节为 0 时不装载固件,
    控制器保持静默(兼容旧配置)
+ - `mmio_base` 需 4 KiB 对齐且不得导致窗口地址回绕; MMIO 窗口地址优先于同地址 RAM
+
+BooterLoader 在启动前还会向客户机物理地址 `0x0000` 写入 64 字节启动信息块 (Boot Info):
+| 偏移   | 大小 | 字段                                                    |
+|--------|------|---------------------------------------------------------|
+| `0x00` | 8    | magic, 固定为 `"WINDBOOT"`                              |
+| `0x08` | 8    | version = 1                                             |
+| `0x10` | 8    | `memory_size`                                           |
+| `0x18` | 8    | `mmio_base` (实际生效的 MMIO 基址, 已应用默认值)        |
+| `0x20` | 8    | `mmio_size` (MMIO 窗口总长度, 固定 `0x10000`)           |
+| `0x28` | 40   | 保留, 填 0                                              |
+
+BootLoader 与 guest 库通过读取 `0x18` 获取 MMIO 基址 (例如 `SADD 0x18, MR MR` / `LOAD MR MR`),
+不再假定固定基址.
 
 ---
 
@@ -428,12 +444,15 @@ BooterLoader 使用约定:
 
 ### 2.7 MMIO 与设备
 
-MMIO 窗口起点 `0x10000000`, 每个设备窗口 `0x1000` 字节:
- - 终端设备: `0x10000000`
- - 时钟设备: `0x10001000`
- - MMU 配置设备: `0x10002000`
- - 中断控制器 `INTC`: `0x10003000`
- - 键盘控制器: `0x10004000`
+MMIO 窗口基址来自配置 `mmio_base` (默认 `0x10000000`), 整个窗口长 `0x10000` 字节
+(16 个 `0x1000` 字节设备窗口); 各设备窗口相对基址的偏移如下:
+ - 终端设备: 基址 + `0x0000`
+ - 时钟设备: 基址 + `0x1000`
+ - MMU 配置设备: 基址 + `0x2000`
+ - 中断控制器 `INTC`: 基址 + `0x3000`
+ - 键盘控制器: 基址 + `0x4000`
+若 `mmio_base` 与 RAM 重叠, MMIO 窗口优先, 对应 RAM 区域被遮蔽.
+guest 侧代码应从启动信息块 `0x18` 读取实际 MMIO 基址 (见 2.5).
 
 终端设备(主机侧通过 Terminal 抽象输出, 不使用 printf/串口直写):
  - `0x00` TX: 写 64-bit, 低 8-bit 作为一个字符输出
@@ -474,7 +493,7 @@ INTC 读寄存器无任何副作用; CPU 进入中断不会自动清 pending, �
 SSD 完成时先写回完成状态(release 序), 再向 Disk 线 (line 1) 发出边沿回调.
 键盘控制器在输出字节成功入队时向 Keyboard 线 (line 3) 发出边沿.
 
-键盘控制器设备 (`0x10004000`; 含独立 Wind MCU 与可替换固件):
+键盘控制器设备 (基址 + `0x4000`; 含独立 Wind MCU 与可替换固件):
 | 偏移 | 寄存器 | 说明 |
 |---|---|---|
 | `0x00` | `DATA` | 只读, 弹出并返回输出 FIFO 队首字节; FIFO 为空返回 0 |
@@ -489,7 +508,8 @@ SSD 完成时先写回完成状态(release 序), 再向 Disk 线 (line 1) 发出
 - 控制器内置独立 Wind MCU (内存 16 KiB), 在模拟器主循环中确定性步进执行固件;
   固件为独立 `RWINDIMG` 镜像, 入口须位于可执行段内, 各段总长度不超过 8 KiB;
   固件路径来自配置 `keyboard_firmware_path`, 更换镜像文件与配置路径即可替换烧录内容.
-- 固件私有 MMIO 基址 `0x10000000`: `0x00 STATUS` (bit0 宿主事件就绪);
+- 控制器 MCU 的私有 MMIO 基址固定为 `0x10000000` (与 guest 的 `mmio_base` 无关):
+  `0x00 STATUS` (bit0 宿主事件就绪);
   `0x08 EVENT` (读, 弹出打包的宿主按键事件); `0x10 OUTPUT` (写, 低 8-bit 进入 guest 输出 FIFO).
 - `EVENT` 位域: bit0..15 unicode (UTF-16 code unit); bit16..23 virtual key;
   bit24..31 modifiers (SHIFT=1, CTRL=2, ALT=4); bit32 key-up (1=释放).
@@ -508,7 +528,11 @@ MMIO 只能由 Supervisor 访问; User 访问 MMIO 窗口会触发 MMIO 异常�
 
 ### 2.8 MMU 与内存权限
 
-- 内存量由配置 `memory_size` 动态分配, 不再使用固定上限数组.
+- 物理地址空间为完整 64-bit (`memory_size` 取 1..2^64-1), 不设 4 GB 上限.
+- 内存按 4 KiB 页稀疏分配: 只有被写入或加载的页才占用宿主内存; 页面表只保存已分配页,
+  `mmu_add_region` 只登记区间, 不逐页遍历或分配. 未分配页读取返回 0.
+  访问范围检查 (`address <= size && length <= size - address`) 先于访问.
+- `ADDR` 伪指令与绝对地址重定位支持完整 64-bit 地址; 相对跳转仍为 32-bit 相对位移.
 - CPU 复位状态: 16 个寄存器全部清零, `NIP = reset_vector`, `is_halt = false`,
   `STATUS = MODE(Supervisor) | PMODE(Supervisor)`, `IE = 0`, 其余 CSR 清零;
   `MR` 只是普通具名寄存器, 复位为 0 不代表恒为 0; BootLoader 仅能在尚未改写 `MR` 前利用其初值,
@@ -537,12 +561,12 @@ MMIO 只能由 Supervisor 访问; User 访问 MMIO 窗口会触发 MMIO 异常�
 BootLoader 由本 ISA 汇编编写并由汇编器编译为独立固件镜像(段总长度 ≤4kb),
 默认链接在 `0x200` 并由配置中的 `reset_vector` 指向入口:
 
-1. 初始化栈寄存器与时钟 MMIO (`FREQUENCY`, `CONTROL`).
-2. 通过终端 MMIO 输出调试横幅.
+1. 初始化栈寄存器, 从启动信息块 `0x18` 读取 `mmio_base`, 并初始化时钟 MMIO (`FREQUENCY`, `CONTROL`).
+2. 通过终端 MMIO (`mmio_base + 0x0000`) 输出调试横幅.
 3. 读取 SSD 逻辑块 0 到头部缓冲区, 解析镜像头部 `segment_count`、`entry_address`
    与段表.
 4. 遍历段表: BSS/不占文件段跳过数据复制, 但仍登记段权限; 对占文件段按 8 字节字从磁盘块复制到 `start_address`
-   (按需发起 `TRAP DISK READ_D` 并轮询状态字), 复制完成后通过 MMU 配置设备登记该段权限
+   (按需发起 `TRAP DISK READ_D` 并轮询状态字), 复制完成后通过 MMU 配置设备 (`mmio_base + 0x2000`) 登记该段权限
    (R/W/X 位来自 flags 低 3 位, IMAGE USER 位 bit5 映射为 MMU USER 位 bit3).
 5. 全部段加载完成后跳转到 `entry_address`.
 

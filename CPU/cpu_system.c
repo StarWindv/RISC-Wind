@@ -32,10 +32,10 @@ static void cpu_fatal_report(
 }
 
 static bool cpu_vector_read(CPU_t *cpu, uint64_t address, uint64_t *handler) {
-    if (cpu->mmu.buffer == NULL) {
+    if (!mmu_is_initialized(&cpu->mmu)) {
         return false;
     }
-    if (address >= MMIO_BASE && address < MMIO_REGION_END) {
+    if (cpu_mmio_contains(cpu, address, 8)) {
         return false;
     }
     if (address > cpu->mmu.size || 8ULL > cpu->mmu.size - address) {
@@ -49,10 +49,10 @@ static bool cpu_vector_read(CPU_t *cpu, uint64_t address, uint64_t *handler) {
 }
 
 static bool cpu_handler_is_executable(CPU_t *cpu, uint64_t handler) {
-    if (cpu->mmu.buffer == NULL) {
+    if (!mmu_is_initialized(&cpu->mmu)) {
         return false;
     }
-    if (handler >= MMIO_BASE && handler < MMIO_REGION_END) {
+    if (cpu_mmio_contains(cpu, handler, 8)) {
         return false;
     }
     if (handler > cpu->mmu.size || 8ULL > cpu->mmu.size - handler) {

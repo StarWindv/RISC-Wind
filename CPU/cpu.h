@@ -70,6 +70,7 @@ void run_cpu(CPU_t *cpu);
 uint64_t run_cpu_limited(CPU_t *cpu, uint64_t max_steps);
 void cpu_attach_disk(CPU_t *cpu, CPUDiskSubmitFunction submit, void *context);
 void cpu_attach_mmio(CPU_t *cpu, MMIOBus_t *bus);
+bool cpu_mmio_contains(const CPU_t *cpu, uint64_t address, uint64_t length);
 void cpu_attach_terminal(CPU_t *cpu, Terminal_t *terminal);
 void cpu_attach_interrupt_controller(CPU_t *cpu, InterruptController_t *controller);
 bool cpu_memory_read(CPU_t *cpu, uint64_t address, void *destination, uint64_t length);

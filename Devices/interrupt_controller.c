@@ -43,7 +43,7 @@ bool intc_init(InterruptController_t *controller) {
 
 MMIODevice_t intc_mmio(InterruptController_t *controller) {
     MMIODevice_t mmio;
-    mmio.base = MMIO_INTC_BASE;
+    mmio.offset = MMIO_INTC_OFFSET;
     mmio.size = MMIO_DEVICE_WINDOW;
     mmio.context = controller;
     mmio.read = intc_mmio_read;

@@ -10,11 +10,12 @@
 - 重定向的 `stdin` 按原始字节流送入同一事件队列, 每个字节作为一个无修饰的 unicode 事件.
 - 宿主终端与键盘控制器**不回显**输入; 回显与行编辑由 guest 软件负责 (见下方 `wind_kbd_readline` 与 `../../Examples/kbd_demo.asm`).
 - raw 模式下 Ctrl+C 不再是终止信号, 而是作为 `0x03` 字节交给 guest.
-- 只写 guest 终端输出保持原样 (`0x10000000 TX`). 
+- 只写 guest 终端输出保持原样 (`mmio_base + 0x0000 TX`, `mmio_base` 从启动信息块 `0x18` 读取, 默认 `0x10000000`). 
 
 ## 2. 键盘控制器硬件 (guest 视角)
 
-基址 `0x10004000`, 仅 Supervisor 可访问; 所有寄存器为 64-bit 对齐访问:
+基址为 `mmio_base + 0x4000` (`mmio_base` 由 `config.bin` 配置并写入启动信息块 `0x18`, 默认 `0x10000000`),
+仅 Supervisor 可访问; 所有寄存器为 64-bit 对齐访问:
 
 | 偏移   | 寄存器  | 访问 | 说明                                                                 |
 |--------|---------|------|----------------------------------------------------------------------|
@@ -41,7 +42,7 @@ python Scripts/make_runable_img.py .temp/hello.img .temp/bootloader.img .temp/ru
 ```
 
 - 固件镜像规则: 按 `RWINDIMG` 解析, 入口须位于可执行段内, 各段总长度 ≤ 8 KiB, 段范围在 MCU 16 KiB 内存内.
-- 固件私有 MMIO 基址 `0x10000000`: `0x00 STATUS` (读, bit0 事件就绪);
+- 控制器 MCU 的私有 MMIO 基址固定为 `0x10000000` (与 guest 的 `mmio_base` 无关): `0x00 STATUS` (读, bit0 事件就绪);
   `0x08 EVENT` (读, 弹出打包宿主事件); `0x10 OUTPUT` (写, 低 8-bit 进入 guest 输出 FIFO).
 - `EVENT` 布局: bit0..15 unicode (UTF-16 code unit), bit16..23 virtual key,
   bit24..31 modifiers (SHIFT=1, CTRL=2, ALT=4), bit32 key-up (1=释放).
@@ -58,7 +59,7 @@ python Scripts/make_runable_img.py .temp/hello.img .temp/bootloader.img .temp/ru
 
 | 函数              | 输入                        | 行为                                                                                  | 被改写寄存器        |
 |-------------------|-----------------------------|---------------------------------------------------------------------------------------|---------------------|
-| `wind_kbd_init`   | 无                          | 写 `CONTROL=ENABLE|IRQ_ENABLE|FLUSH`, 在 INTC `ENABLE` 中置 Keyboard 线并清其 pending | `MR`、`NR1`..`NR3`  |
+| `wind_kbd_init`   | 无                          | 写 `CONTROL=ENABLE|IRQ_ENABLE|FLUSH`, 在 INTC `ENABLE` 中置 Keyboard 线并清其 pending (地址均基于启动信息块 `0x18` 的 `mmio_base`) | `MR`、`NR1`..`NR3`  |
 | `wind_kbd_poll`   | 无                          | 非阻塞读取: 返回下一个字节, 无数据返回 `-1`                                           | `MR`、`NR1`、`NR2`  |
 | `wind_kbd_getc`   | 无                          | 阻塞读取: 轮询 `STATUS.DATA_READY` 直到有字节并返回                                    | `MR`、`NR1`、`NR2`  |
 | `wind_kbd_readline`| `NR1`=缓冲区地址, `NR2`=容量 | 带回显与行编辑读取一行, 返回长度(不含 NUL); 缓冲区容量 > 0 时写入 NUL 结尾             | `MR`、`NR1`..`NR7`  |

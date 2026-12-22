@@ -35,7 +35,7 @@ CPU_ALWAYS_INLINE bool cpu_check_ram_access(
     uint32_t required_permissions,
     const char *operation
 ) {
-    if (cpu->mmu.buffer != NULL && address <= cpu->mmu.size && length <= cpu->mmu.size - address) {
+    if (mmu_is_initialized(&cpu->mmu) && address <= cpu->mmu.size && length <= cpu->mmu.size - address) {
         if (!cpu_is_user_mode(cpu)) {
             if (mmu_check_access(&cpu->mmu, address, length, required_permissions)) {
                 return true;
@@ -48,11 +48,11 @@ CPU_ALWAYS_INLINE bool cpu_check_ram_access(
 }
 
 CPU_ALWAYS_INLINE bool cpu_fetch_u64(CPU_t *cpu, uint64_t address, uint64_t *value) {
-    if (address >= MMIO_BASE && address < MMIO_REGION_END) {
+    if (cpu_mmio_contains(cpu, address, 8)) {
         cpu_raise_exception_at(cpu, CPU_VECTOR_MMIO, address, address);
         return false;
     }
-    if (!(cpu->mmu.buffer != NULL
+    if (!(mmu_is_initialized(&cpu->mmu)
             && address <= cpu->mmu.size
             && 8ULL <= cpu->mmu.size - address
             && mmu_check_access_mode(&cpu->mmu, address, 8ULL, MMU_PERM_EXECUTE, cpu_is_user_mode(cpu)))) {
@@ -64,7 +64,7 @@ CPU_ALWAYS_INLINE bool cpu_fetch_u64(CPU_t *cpu, uint64_t address, uint64_t *val
 }
 
 CPU_ALWAYS_INLINE bool cpu_read_u64(CPU_t *cpu, uint64_t address, uint64_t *value) {
-    if (address >= MMIO_BASE && address < MMIO_REGION_END) {
+    if (cpu_mmio_contains(cpu, address, 8)) {
         if (cpu_is_user_mode(cpu) || cpu->mmio == NULL) {
             cpu_raise_exception(cpu, CPU_VECTOR_MMIO, address);
             return false;
@@ -86,7 +86,7 @@ CPU_ALWAYS_INLINE bool cpu_read_u64(CPU_t *cpu, uint64_t address, uint64_t *valu
 }
 
 CPU_ALWAYS_INLINE bool cpu_write_u64(CPU_t *cpu, uint64_t address, uint64_t value) {
-    if (address >= MMIO_BASE && address < MMIO_REGION_END) {
+    if (cpu_mmio_contains(cpu, address, 8)) {
         if (cpu_is_user_mode(cpu) || cpu->mmio == NULL) {
             cpu_raise_exception(cpu, CPU_VECTOR_MMIO, address);
             return false;
@@ -101,7 +101,10 @@ CPU_ALWAYS_INLINE bool cpu_write_u64(CPU_t *cpu, uint64_t address, uint64_t valu
     if (!cpu_check_ram_access(cpu, address, 8, MMU_PERM_WRITE, "write")) {
         return false;
     }
-    write_64(&cpu->mmu, address, value);
+    if (!write_64(&cpu->mmu, address, value)) {
+        cpu_raise_exception(cpu, CPU_VECTOR_MEMORY_ACCESS, address);
+        return false;
+    }
     return true;
 }
 
@@ -624,6 +627,20 @@ void cpu_attach_mmio(CPU_t *cpu, MMIOBus_t *bus) {
     cpu->mmio = bus;
 }
 
+bool cpu_mmio_contains(const CPU_t *cpu, uint64_t address, uint64_t length) {
+    if (cpu == NULL) {
+        return false;
+    }
+    if (cpu->mmio != NULL) {
+        return mmio_bus_contains(cpu->mmio, address, length);
+    }
+    if (address < MMIO_BASE) {
+        return false;
+    }
+    uint64_t relative = address - MMIO_BASE;
+    return relative < MMIO_REGION_SIZE && length <= MMIO_REGION_SIZE - relative;
+}
+
 void cpu_attach_terminal(CPU_t *cpu, Terminal_t *terminal) {
     cpu->terminal = terminal;
 }
@@ -850,19 +867,30 @@ void run_cpu(CPU_t *cpu) {
 }
 
 bool cpu_memory_read(CPU_t *cpu, uint64_t address, void *destination, uint64_t length) {
-    if (cpu == NULL || destination == NULL || cpu->mmu.buffer == NULL) {
+    if (cpu == NULL || destination == NULL || !mmu_is_initialized(&cpu->mmu)) {
         return false;
+    }
+    if (length == 0) {
+        return address <= cpu->mmu.size;
     }
     if (address > cpu->mmu.size || length > cpu->mmu.size - address) {
         return false;
     }
-    memcpy(destination, cpu->mmu.buffer + (size_t)address, (size_t)length);
+    if (length == 8 && (address & 7ULL) == 0) {
+        uint64_t value = read_64(&cpu->mmu, address);
+        memcpy(destination, &value, sizeof(value));
+    } else {
+        mmu_read_bytes(&cpu->mmu, address, destination, length);
+    }
     return true;
 }
 
 bool cpu_memory_write(CPU_t *cpu, uint64_t address, const void *source, uint64_t length) {
-    if (cpu == NULL || source == NULL || cpu->mmu.buffer == NULL) {
+    if (cpu == NULL || source == NULL || !mmu_is_initialized(&cpu->mmu)) {
         return false;
+    }
+    if (length == 0) {
+        return address <= cpu->mmu.size;
     }
     if (address > cpu->mmu.size || length > cpu->mmu.size - address) {
         return false;
@@ -870,13 +898,7 @@ bool cpu_memory_write(CPU_t *cpu, uint64_t address, const void *source, uint64_t
     if (length == 8 && (address & 7ULL) == 0) {
         uint64_t value;
         memcpy(&value, source, sizeof(value));
-        __atomic_store_n(
-            (uint64_t *)(void *)(cpu->mmu.buffer + address),
-            value,
-            __ATOMIC_RELEASE
-        );
-    } else {
-        memcpy(cpu->mmu.buffer + (size_t)address, source, (size_t)length);
+        return write_64(&cpu->mmu, address, value);
     }
-    return true;
+    return mmu_write_bytes(&cpu->mmu, address, source, length);
 }

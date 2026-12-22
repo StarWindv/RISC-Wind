@@ -276,8 +276,14 @@ static bool load_object_memory(
         }
         struct InputSection *section = &object->sections[reloc->section_index];
         uint64_t patch_size = reloc->type == OBJECT_RELOC_JUMP ? 8ULL : (uint64_t)reloc->width;
-        if ((reloc->type != OBJECT_RELOC_ABS && reloc->type != OBJECT_RELOC_JUMP)
-            || reloc->width == 0 || reloc->width > 8
+        bool valid_type = reloc->type == OBJECT_RELOC_ABS
+            || reloc->type == OBJECT_RELOC_JUMP
+            || reloc->type == OBJECT_RELOC_ABS_LOW
+            || reloc->type == OBJECT_RELOC_ABS_HIGH;
+        bool valid_width = reloc->width != 0 && reloc->width <= 8
+            && ((reloc->type != OBJECT_RELOC_ABS_LOW && reloc->type != OBJECT_RELOC_ABS_HIGH)
+                || reloc->width == 4);
+        if (!valid_type || !valid_width
             || reloc->offset > section->size || patch_size > section->size - reloc->offset) {
             link_error(linker, "invalid relocation in '%s'", path);
             return false;
@@ -646,14 +652,23 @@ static bool apply_relocations(struct Linker *linker) {
             }
             uint8_t *patch = output->data + section->output_offset + reloc->offset;
             uint64_t value = target + (uint64_t)reloc->addend;
-            if (reloc->type == OBJECT_RELOC_ABS) {
-                if (reloc->width < 8 && (value >> (reloc->width * 8)) != 0) {
-                    link_error(linker, "relocated symbol '%s' address does not fit in %u bytes",
-                        symbol->name, reloc->width);
-                    return false;
+            if (reloc->type == OBJECT_RELOC_ABS
+                || reloc->type == OBJECT_RELOC_ABS_LOW
+                || reloc->type == OBJECT_RELOC_ABS_HIGH) {
+                uint64_t patched = value;
+                if (reloc->type == OBJECT_RELOC_ABS) {
+                    if (reloc->width < 8 && (value >> (reloc->width * 8)) != 0) {
+                        link_error(linker, "relocated symbol '%s' address does not fit in %u bytes",
+                            symbol->name, reloc->width);
+                        return false;
+                    }
+                } else if (reloc->type == OBJECT_RELOC_ABS_LOW) {
+                    patched = value & 0xFFFFFFFFULL;
+                } else {
+                    patched = value >> 32;
                 }
                 for (uint32_t byte = 0; byte < reloc->width; byte++) {
-                    patch[byte] = (uint8_t)(value >> (byte * 8));
+                    patch[byte] = (uint8_t)(patched >> (byte * 8));
                 }
                 continue;
             }

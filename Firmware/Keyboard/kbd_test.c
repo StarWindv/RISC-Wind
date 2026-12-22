@@ -1,4 +1,5 @@
 #include "../../Assembler/assembler.h"
+#include "../../CPU/boot.h"
 #include "../../CPU/cpu.h"
 #include "../../Devices/interrupt_controller.h"
 #include "../../Devices/keyboard_controller.h"
@@ -198,6 +199,7 @@ static const char *guest_source =
 static void run_scenario(
     const uint8_t *guest_image,
     size_t guest_image_size,
+    uint64_t mmio_base,
     const HostKeyEvent_t *events,
     size_t event_count,
     const uint8_t *expected_line,
@@ -214,6 +216,13 @@ static void run_scenario(
     if (cpu == NULL || !cpu_init_with_memory(cpu, GUEST_MEMORY_SIZE, entry_address)) {
         fprintf(stderr, "[FAIL] %s: cannot allocate CPU\n", name);
         failures++;
+        free(cpu);
+        return;
+    }
+    if (!boot_info_write(cpu, GUEST_MEMORY_SIZE, mmio_base)) {
+        fprintf(stderr, "[FAIL] %s: cannot write boot info\n", name);
+        failures++;
+        cpu_destroy(cpu);
         free(cpu);
         return;
     }
@@ -240,7 +249,7 @@ static void run_scenario(
     keyboard_controller_attach_interrupt_controller(&keyboard_controller, &interrupt_controller);
 
     MMIOBus_t bus;
-    mmio_bus_init(&bus);
+    mmio_bus_init_with_base(&bus, mmio_base);
     MMIODevice_t terminal_mmio = terminal_device_mmio(&terminal_device);
     MMIODevice_t intc_mmio_device = intc_mmio(&interrupt_controller);
     MMIODevice_t keyboard_mmio = keyboard_controller_mmio(&keyboard_controller);
@@ -306,7 +315,8 @@ static void run_scenario(
         description
     );
     if (sink.length != expected_output_length || memcmp(sink.bytes, expected_output, expected_output_length) != 0) {
-        fprintf(stderr, "[INFO] %s expected %zu output bytes, got %zu\n", name, expected_output_length, sink.length);
+        fprintf(stderr, "[INFO] %s expected %zu output bytes, got %zu: '%.*s'\n",
+            name, expected_output_length, sink.length, (int)sink.length, (const char *)sink.bytes);
     }
 
     snprintf(description, sizeof(description), "%s: callee-saved registers survive library calls", name);
@@ -373,6 +383,7 @@ int main(void) {
     run_scenario(
         guest_image,
         guest_image_size,
+        MMIO_BASE,
         basic_events,
         sizeof(basic_events) / sizeof(basic_events[0]),
         basic_line,
@@ -399,6 +410,7 @@ int main(void) {
     run_scenario(
         guest_image,
         guest_image_size,
+        0x200000000ULL,
         utf8_events,
         sizeof(utf8_events) / sizeof(utf8_events[0]),
         utf8_line,

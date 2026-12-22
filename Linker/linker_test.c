@@ -13,6 +13,12 @@
 #define TEST_OBJECT_B ".temp/linker_test_b.rwo"
 #define TEST_SCRIPT ".temp/linker_test.ld"
 #define TEST_IMAGE ".temp/linker_test.img"
+#define TEST_HIGH_A_PATH ".temp/linker_test_high_a.asm"
+#define TEST_HIGH_B_PATH ".temp/linker_test_high_b.asm"
+#define TEST_HIGH_OBJECT_A ".temp/linker_test_high_a.rwo"
+#define TEST_HIGH_OBJECT_B ".temp/linker_test_high_b.rwo"
+#define TEST_HIGH_SCRIPT ".temp/linker_test_high.ld"
+#define TEST_HIGH_IMAGE ".temp/linker_test_high.img"
 
 static int failures = 0;
 
@@ -81,7 +87,7 @@ static uint8_t *read_file(const char *path, size_t *size_out) {
     return buffer;
 }
 
-static CPU_t *load_image_cpu(const char *path) {
+static CPU_t *load_image_cpu(const char *path, uint64_t memory_size) {
     size_t image_size = 0;
     uint8_t *image = read_file(path, &image_size);
     if (image == NULL || image_size < IMAGE_HEADER_SIZE) {
@@ -99,7 +105,7 @@ static CPU_t *load_image_cpu(const char *path) {
         return NULL;
     }
     CPU_t *cpu = calloc(1, sizeof(CPU_t));
-    if (cpu == NULL || !cpu_init_with_memory(cpu, 0x10000ULL, entry_address)) {
+    if (cpu == NULL || !cpu_init_with_memory(cpu, memory_size, entry_address)) {
         free(cpu);
         free(image);
         return NULL;
@@ -217,7 +223,7 @@ int main(void) {
         return 1;
     }
 
-    CPU_t *cpu = load_image_cpu(TEST_IMAGE);
+    CPU_t *cpu = load_image_cpu(TEST_IMAGE, 0x10000ULL);
     test_check(cpu != NULL, "load linked image");
     if (cpu != NULL) {
         run_cpu(cpu);
@@ -227,12 +233,80 @@ int main(void) {
         free(cpu);
     }
 
+    const char *high_source_a =
+        "@[code]\n"
+        "@[export]\n"
+        "hstart:\n"
+        "    ADDR high_fn NR1\n"
+        "    ADDR fnptr NR2\n"
+        "    LOAD NR2 NR3\n"
+        "    SADD 8, NIP LR\n"
+        "    JMP NR1\n"
+        "    HALT\n"
+        "@[data]\n"
+        "@[export]\n"
+        "fnptr: @[byte(8)] high_fn\n";
+    const char *high_source_b =
+        "@[code(name=\".text.b\")]\n"
+        "@[export]\n"
+        "high_fn:\n"
+        "    SADD 1, NR1 NR1\n"
+        "    JMP LR\n";
+    const char *high_script_text =
+        "ENTRY(hstart)\n"
+        "SECTIONS {\n"
+        "  .text 0x100000000 : { *(.text) }\n"
+        "  .btext 0x100002000 : { *(.text.b) }\n"
+        "  .data 0x180000000 : { *(.data) }\n"
+        "}\n";
+    test_check(write_text(TEST_HIGH_A_PATH, high_source_a), "write high-address source A");
+    test_check(write_text(TEST_HIGH_B_PATH, high_source_b), "write high-address source B");
+    test_check(write_text(TEST_HIGH_SCRIPT, high_script_text), "write high-address linker script");
+    error[0] = '\0';
+    bool high_assembled_a = assembler_assemble_object_file(TEST_HIGH_A_PATH, TEST_HIGH_OBJECT_A, error, sizeof(error));
+    test_check(high_assembled_a, "assemble high-address object A");
+    if (!high_assembled_a) {
+        fprintf(stderr, "assembler error: %s\n", error);
+        return 1;
+    }
+    error[0] = '\0';
+    bool high_assembled_b = assembler_assemble_object_file(TEST_HIGH_B_PATH, TEST_HIGH_OBJECT_B, error, sizeof(error));
+    test_check(high_assembled_b, "assemble high-address object B");
+    if (!high_assembled_b) {
+        fprintf(stderr, "assembler error: %s\n", error);
+        return 1;
+    }
+    const char *high_objects[2] = { TEST_HIGH_OBJECT_A, TEST_HIGH_OBJECT_B };
+    error[0] = '\0';
+    bool high_linked = windld_link(high_objects, 2, TEST_HIGH_SCRIPT, NULL, TEST_HIGH_IMAGE, error, sizeof(error));
+    test_check(high_linked, "link sections above 4 GiB");
+    if (high_linked) {
+        CPU_t *high_cpu = load_image_cpu(TEST_HIGH_IMAGE, 0x200000000ULL);
+        test_check(high_cpu != NULL, "load image placed above 4 GiB");
+        if (high_cpu != NULL) {
+            run_cpu(high_cpu);
+            test_check(high_cpu->is_halt && !high_cpu->is_fault, "64-bit linked program halts");
+            test_check(
+                high_cpu->reg_s[NR1] == 0x100002001ULL && high_cpu->reg_s[NR3] == 0x100002000ULL,
+                "64-bit ADDR high/low relocations and 64-bit data relocations work"
+            );
+            cpu_destroy(high_cpu);
+            free(high_cpu);
+        }
+    }
+
     remove(TEST_A_PATH);
     remove(TEST_B_PATH);
     remove(TEST_OBJECT_A);
     remove(TEST_OBJECT_B);
     remove(TEST_SCRIPT);
     remove(TEST_IMAGE);
+    remove(TEST_HIGH_A_PATH);
+    remove(TEST_HIGH_B_PATH);
+    remove(TEST_HIGH_OBJECT_A);
+    remove(TEST_HIGH_OBJECT_B);
+    remove(TEST_HIGH_SCRIPT);
+    remove(TEST_HIGH_IMAGE);
 
     if (failures != 0) {
         fprintf(stderr, "%d linker test(s) failed\n", failures);
