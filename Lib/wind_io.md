@@ -132,6 +132,7 @@ MMIO 基址为 `0x10000000`, 每个设备窗口 `0x1000` 字节:
 | `0x10001000` | 时钟 `Clock`      | `0x00 FREQUENCY`、`0x08 CONTROL`、`0x10 TICKS`、`0x18 COMPARE`                                      |
 | `0x10002000` | MMU 配置          | `0x00 START`、`0x08 LENGTH`、`0x10 PERMISSIONS`、`0x18 COMMAND`、`0x20 STATUS`、`0x28 REGION_COUNT` |
 | `0x10003000` | 中断控制器 `INTC` | `0x00 PENDING`、`0x08 ENABLE`、`0x10 CLEAR`、`0x18 TRIGGER`                                         |
+| `0x10004000` | 键盘控制器        | `0x00 DATA`、`0x08 STATUS`、`0x10 CONTROL`                                                          |
 
 例如初始化时钟并使能: 
 
@@ -149,7 +150,7 @@ MMIO 基址为 `0x10000000`, 每个设备窗口 `0x1000` 字节:
 ```
 
 所有设备寄存器都按 64-bit 对齐访问; 未映射偏移或只写寄存器被读取会触发 MMIO 异常. 
-完整语义见 `arch-guide.md` 2.7 节. 
+完整语义见 `arch-guide.md` 2.7 节. 键盘控制器寄存器、固件替换与 guest 键盘驱动见 [`../Firmware/Keyboard/wind_kbd.md`](../Firmware/Keyboard/wind_kbd.md). 
 
 ## 4. 块设备与持久化 I/O
 
@@ -158,9 +159,10 @@ CPU 没有文件系统; 外部持久存储通过 SSD 块设备完成:
 - 块大小 4096 字节; SSD 文件前 4 KiB 是元数据块, 数据块从逻辑块 0 开始存放. 
 - 程序使用 `TRAP DISK, READ_D, block_reg, mem_reg, status_reg` 和 `WRITE_D` 发起异步块读写, 
   `status_reg` 指向的 8 字节内存由设备写回完成状态; 程序轮询该状态直到非 0. 
-- `BootLoader/bootloader.asm` 演示了如何轮询状态、从块设备复制镜像段并登记 MMU 权限; 
+- `Firmware/BootLoader/bootloader.asm` 演示了如何轮询状态、从块设备复制镜像段并登记 MMU 权限; 
   主机侧如何构造 SSD 镜像见根目录 `README.md` 的“在完整模拟器上运行程序”. 
-- 终端没有键盘输入设备; 需要输入的程序目前可以从内存常驻数据、BootLoader 预置区域或 SSD 块读取. 
+- 键盘输入通过独立的键盘控制器 (`0x10004000`) 完成, 见 [`../Firmware/Keyboard/wind_kbd.md`](../Firmware/Keyboard/wind_kbd.md) ;
+  其他输入仍可从内存常驻数据、BootLoader 预置区域或 SSD 块读取. 
 
 ## 5. 汇编 I/O 库 `Lib/wind_io.asm`
 
@@ -284,11 +286,11 @@ build\windasm.exe -c .temp\io_demo.s -o .temp\io_demo.rwo
 build\windasm.exe -c Lib\wind_io.asm -o .temp\wind_io.rwo
 
 # 4. 按 linker script 链接
-build\windld.exe -T Examples\io_demo.ld `
+build\windld.exe -T Examples\app.ld `
   -o .temp\io_demo.img -e _start .temp\io_demo.rwo .temp\wind_io.rwo
 ```
 
-`Examples/io_demo.ld` 内容: 
+`Examples/app.ld` 内容: 
 
 ```ld
 ENTRY(_start)
@@ -330,7 +332,7 @@ A
 ### 7.1 BootLoader 交接后的默认特权级
 
 - CPU 复位状态是 `STATUS.MODE = Supervisor`、`PMODE = Supervisor`. 
-- `BootLoader/bootloader.asm` 只负责装载镜像、登记段权限并跳转到 `entry_address`, 不会写 `CSR`, 
+- `Firmware/BootLoader/bootloader.asm` 只负责装载镜像、登记段权限并跳转到 `entry_address`, 不会写 `CSR`, 
   也不会执行 `ERET`. 因此 BootLoader 拉起的下一阶段程序**始终以 Supervisor 态开始**, 通常是内核或加载器. 
 - 镜像段的 `USER` 标志 (`@[code(user=true)]`、`@[data(..., permission="urw")]`) 只映射为 MMU 的
   `USER` 权限位, **不改变 CPU 当前特权级**. Supervisor 访问已登记区域只检查 R/W/X; User 访问才要求
@@ -424,7 +426,7 @@ ERET                       // NIP=user_entry, MODE=User, IE=PIE=1
 | 项目                           | Supervisor      | User                                         |
 |--------------------------------|-----------------|----------------------------------------------|
 | 终端 `TX` 输出 (`0x10000000`)  | 允许            | **拒绝**, 触发 MMIO 异常 (向量 3)            |
-| 其他 MMIO (时钟/MMU/INTC)      | 允许            | **拒绝**, 触发 MMIO 异常                     |
+| 其他 MMIO (时钟/MMU/INTC/键盘) | 允许            | **拒绝**, 触发 MMIO 异常                     |
 | `CSR GET/SET/XCHG`、`ERET`     | 允许            | **非法指令异常** (向量 1)                    |
 | 访问带 `USER` 且权限匹配的 RAM | 允许            | 允许                                         |
 | 访问未带 `USER` 的 RAM 区域    | 允许 (按 R/W/X) | **拒绝**, 内存访问异常 (向量 2)              |
@@ -432,7 +434,7 @@ ERET                       // NIP=user_entry, MODE=User, IE=PIE=1
 
 其他限制: 
 
-- 终端只提供输出 (`TX`/`STATUS`) , 没有输入寄存器; 
+- 终端只提供输出 (`TX`/`STATUS`) , 没有输入寄存器; 键盘输入走 `0x10004000` 的键盘控制器 (`Firmware/Keyboard/wind_kbd.asm`) ;
 - MMIO 必须 64-bit 对齐访问, 终端只使用写入值的低 8-bit; 
 - 当前系统没有实现内核、`VECTOR_BASE` 初始化、系统调用编号约定和进程调度器; 
   现有示例程序都直接以 Supervisor 态运行, 后续内核可基于上述 `ERET`/trap/上下文保存机制实现

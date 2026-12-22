@@ -36,6 +36,10 @@ add_library(devices STATIC
     Devices/interrupt_controller.c
 )
 
+add_library(image_support STATIC
+    Image/image_file.c
+)
+
 add_library(storage_ssd STATIC
     SSD/ssd.c
 )
@@ -47,7 +51,13 @@ add_library(cpu_core STATIC
     CPU/mmu_io.c
     CPU/boot.c
 )
-target_link_libraries(cpu_core PUBLIC devices)
+target_link_libraries(cpu_core PUBLIC devices image_support)
+
+add_library(keyboard_controller STATIC
+    Devices/keyboard_controller.c
+    Devices/host_keyboard.c
+)
+target_link_libraries(keyboard_controller PUBLIC cpu_core)
 
 add_library(assembler_core STATIC
     Assembler/source.c
@@ -86,7 +96,7 @@ target_link_libraries(io_test PRIVATE assembler_core cpu_core)
 add_test(NAME io_test COMMAND io_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
 add_executable(emulator CPU/main.c)
-target_link_libraries(emulator PRIVATE cpu_core storage_ssd)
+target_link_libraries(emulator PRIVATE cpu_core storage_ssd keyboard_controller)
 
 enable_testing()
 file(MAKE_DIRECTORY "${CMAKE_SOURCE_DIR}/.temp")
@@ -123,9 +133,17 @@ add_executable(assembler_test Assembler/assembler_test.c)
 target_link_libraries(assembler_test PRIVATE assembler_core cpu_core)
 add_test(NAME assembler_test COMMAND assembler_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
-add_executable(bootloader_test BootLoader/bootloader_test.c)
+add_executable(bootloader_test Firmware/BootLoader/bootloader_test.c)
 target_link_libraries(bootloader_test PRIVATE assembler_core cpu_core storage_ssd)
 add_test(NAME bootloader_test COMMAND bootloader_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(keyboard_controller_test Firmware/Keyboard/keyboard_controller_test.c)
+target_link_libraries(keyboard_controller_test PRIVATE assembler_core keyboard_controller)
+add_test(NAME keyboard_controller_test COMMAND keyboard_controller_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(kbd_test Firmware/Keyboard/kbd_test.c)
+target_link_libraries(kbd_test PRIVATE assembler_core keyboard_controller)
+add_test(NAME kbd_test COMMAND kbd_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
 set(_WIND_LLVM_HINTS)
 if(LLVM_ROOT)

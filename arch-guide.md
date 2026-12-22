@@ -377,7 +377,8 @@ HALT: 永久停机, 拦截后续取指; 当前设计不因中断唤醒 HALT.
 | `0x010` | 8    | `bootloader_load_address` | BootLoader 装入客户机内存的物理地址, `uint64`, 8 字节对齐             |
 | `0x018` | 8    | 保留                      | 填 0                                                                  |
 | `0x020` | 1024 | `bootloader_path`         | BootLoader 独立文件在真机(Windows)上的路径, UTF-8, NUL 结尾, 剩余补 0 |
-| `0x420` | 992  | 保留                      | 填 0                                                                  |
+| `0x420` | 512  | `keyboard_firmware_path`  | 键盘控制器固件独立文件路径, UTF-8, NUL 结尾, 剩余补 0; 首字节 0 表示未安装固件 |
+| `0x620` | 480  | 保留                      | 填 0                                                                  |
 
 BooterLoader 使用约定:
  - `memory_size` 需在当前允许的最大值内
@@ -386,6 +387,8 @@ BooterLoader 使用约定:
  - BootLoader 镜像按 2.6 镜像格式解析; 各段总长度不超过 4kb, 装入范围不得超过 `memory_size`
  - 需有段起始于 `bootloader_load_address`, 且 `reset_vector` 位于某个已加载段内
  - 将各段装入客户机内存(BSS 段清零), 并将 CPU 的 `NIP` 设为 `reset_vector` 后启动
+ - `keyboard_firmware_path` 由模拟器在初始化键盘控制器时使用; 首字节为 0 时不装载固件,
+   控制器保持静默(兼容旧配置)
 
 ---
 
@@ -430,6 +433,7 @@ MMIO 窗口起点 `0x10000000`, 每个设备窗口 `0x1000` 字节:
  - 时钟设备: `0x10001000`
  - MMU 配置设备: `0x10002000`
  - 中断控制器 `INTC`: `0x10003000`
+ - 键盘控制器: `0x10004000`
 
 终端设备(主机侧通过 Terminal 抽象输出, 不使用 printf/串口直写):
  - `0x00` TX: 写 64-bit, 低 8-bit 作为一个字符输出
@@ -457,17 +461,43 @@ MMU 配置设备(供客户机软件登记保护区域):
 | `0x20` | `STATUS` | 0 成功, 1 参数无效, 2 区域表已满 |
 | `0x28` | `REGION_COUNT` | 只读, 当前已登记区域数 |
 
-中断控制器 `INTC` (中断线 0=Timer, 1=Disk, 2=Software; 低 3 位有效):
+中断控制器 `INTC` (中断线 0=Timer, 1=Disk, 2=Software, 3=Keyboard; 低 4 位有效):
 | 偏移 | 寄存器 | 说明 |
 |---|---|---|
 | `0x00` | `PENDING` | 只读, 锁存的待处理中断线位图 |
-| `0x08` | `ENABLE` | 读写, 每条线独立屏蔽; 仅低 3 位有效 |
+| `0x08` | `ENABLE` | 读写, 每条线独立屏蔽; 仅低 4 位有效 |
 | `0x10` | `CLEAR` | 只写, 写 1 清除对应 pending 位 (W1C); 读视为设备错误 |
 | `0x18` | `TRIGGER` | 只写, 写 1 置位对应 pending 位; 读视为设备错误 |
 
 INTC 读寄存器无任何副作用; CPU 进入中断不会自动清 pending, 必须由软件 W1C.
-固定优先级为线号越小越高 (Timer > Disk > Software).
+固定优先级为线号越小越高 (Timer > Disk > Software > Keyboard).
 SSD 完成时先写回完成状态(release 序), 再向 Disk 线 (line 1) 发出边沿回调.
+键盘控制器在输出字节成功入队时向 Keyboard 线 (line 3) 发出边沿.
+
+键盘控制器设备 (`0x10004000`; 含独立 Wind MCU 与可替换固件):
+| 偏移 | 寄存器 | 说明 |
+|---|---|---|
+| `0x00` | `DATA` | 只读, 弹出并返回输出 FIFO 队首字节; FIFO 为空返回 0 |
+| `0x08` | `STATUS` | 只读; bit0 DATA_READY, bit1 OVERRUN, bit2 ENABLED, bit3 IRQ_ENABLED |
+| `0x10` | `CONTROL` | 读写; bit0 ENABLE, bit1 IRQ_ENABLE, bit2 FLUSH(写 1 清空 FIFO 与 OVERRUN, 读为 0) |
+
+- 复位后 `ENABLE=0`, `IRQ_ENABLE=0`, FIFO 为空; 输出 FIFO 容量 64 字节.
+- 宿主按键事件在控制器内排队(容量 64 事件); `ENABLE=0` 时不向 MCU 呈现事件, 固件输出也被丢弃;
+  启用后固件继续处理已排队事件. FIFO 满时丢弃新字节并置 `OVERRUN`(保持到 `FLUSH`).
+- 只要有字节入队且 `IRQ_ENABLE=1`, 控制器向 INTC Keyboard 线 (line 3) 发边沿;
+  中断 pending 需软件写 INTC `CLEAR` W1C 清除.
+- 控制器内置独立 Wind MCU (内存 16 KiB), 在模拟器主循环中确定性步进执行固件;
+  固件为独立 `RWINDIMG` 镜像, 入口须位于可执行段内, 各段总长度不超过 8 KiB;
+  固件路径来自配置 `keyboard_firmware_path`, 更换镜像文件与配置路径即可替换烧录内容.
+- 固件私有 MMIO 基址 `0x10000000`: `0x00 STATUS` (bit0 宿主事件就绪);
+  `0x08 EVENT` (读, 弹出打包的宿主按键事件); `0x10 OUTPUT` (写, 低 8-bit 进入 guest 输出 FIFO).
+- `EVENT` 位域: bit0..15 unicode (UTF-16 code unit); bit16..23 virtual key;
+  bit24..31 modifiers (SHIFT=1, CTRL=2, ALT=4); bit32 key-up (1=释放).
+  默认固件忽略 key-up, 将 unicode 编码为 UTF-8(代理对合并, 孤立代理项替换为 U+FFFD),
+  并把特殊 virtual key 映射为终端序列.
+- 主机侧在固件已装载时把终端输入切为 raw 模式(关闭行缓冲、回显与信号处理), 退出时恢复;
+  重定向 stdin 按字节流送入同一事件队列. 输入回显与行编辑由 guest 软件负责.
+  固件路径为空时控制器 MMIO 正常存在, 但不会产生输入数据.
 
 CPU 的 64-bit 访存会先检查 MMIO 区域并分派给设备; 未映射或未对齐访问视为错误.
 MMIO 只能由 Supervisor 访问; User 访问 MMIO 窗口会触发 MMIO 异常向量(3).
@@ -582,6 +612,7 @@ BootLoader 由本 ISA 汇编编写并由汇编器编译为独立固件镜像(段
 | 16   | Timer 中断(line 0)                                      | 0          |
 | 17   | Disk 完成中断(line 1)                                   | 0          |
 | 18   | Software 中断(line 2)                                   | 0          |
+| 19   | Keyboard 中断(line 3)                                   | 0          |
 
 - `CAUSE` 布局: bit63=1 表示中断, 0 表示同步异常; bit7~0 为向量号; 其余位 0.
 - 进入 trap 的硬件动作:
@@ -613,5 +644,6 @@ BootLoader 由本 ISA 汇编编写并由汇编器编译为独立固件镜像(段
   CPU 进入中断不清 pending; TRIGGER 可软件置位任意线(用于测试/软件中断);
   `ENABLE` 与 `STATUS.IE` 是两层显式屏蔽; 固定优先级为线号小者优先.
 - Timer 线可来自时钟 `COMPARE` one-shot 事件; Disk 线来自 SSD 完成回调
-  (先写完成状态, 再置 pending); Software 线可用于纯软件触发.
+  (先写完成状态, 再置 pending); Software 线可用于纯软件触发; 
+  Keyboard 线来自键盘控制器输出 FIFO 入队事件(仅 `IRQ_ENABLE=1` 时).
 

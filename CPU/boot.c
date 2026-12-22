@@ -4,9 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
-#include <windows.h>
 
 #include "../Devices/terminal.h"
+#include "../Image/image_file.h"
 #include "../Image/image_format.h"
 
 #define BOOTLOADER_IMAGE_FILE_MAX 16384U
@@ -39,64 +39,34 @@ static uint64_t read_le64(const uint8_t *source) {
     return value;
 }
 
-static wchar_t *utf8_to_wide(const char *text) {
-    int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, NULL, 0);
-    if (length <= 0) {
-        return NULL;
-    }
-    wchar_t *wide = malloc((size_t)length * sizeof(wchar_t));
-    if (wide == NULL) {
-        return NULL;
-    }
-    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, wide, length) == 0) {
-        free(wide);
-        return NULL;
-    }
-    return wide;
-}
-
 static bool read_file_limited(
     const char *path,
     uint8_t *destination,
     uint64_t maximum_size,
     uint64_t *actual_size
 ) {
-    wchar_t *wide_path = utf8_to_wide(path);
-    if (wide_path == NULL) {
-        booter_report("[Booter] Invalid UTF-8 file path\n");
-        return false;
+    enum ImageFileResult result = image_file_read(path, destination, maximum_size, actual_size);
+    switch (result) {
+        case IMAGE_FILE_OK:
+            return true;
+        case IMAGE_FILE_INVALID_PATH:
+            booter_report("[Booter] Invalid UTF-8 file path\n");
+            return false;
+        case IMAGE_FILE_OPEN_FAILED:
+            booter_report("[Booter] Cannot open file: %s\n", path);
+            return false;
+        case IMAGE_FILE_SEEK_FAILED:
+            booter_report("[Booter] Cannot seek file: %s\n", path);
+            return false;
+        case IMAGE_FILE_TOO_LARGE:
+            booter_report("[Booter] File is too large: %s\n", path);
+            return false;
+        case IMAGE_FILE_READ_FAILED:
+            booter_report("[Booter] Cannot read file: %s\n", path);
+            return false;
+        default:
+            return false;
     }
-    FILE *file = _wfopen(wide_path, L"rb");
-    free(wide_path);
-    if (file == NULL) {
-        booter_report("[Booter] Cannot open file: %s\n", path);
-        return false;
-    }
-    if (_fseeki64(file, 0, SEEK_END) != 0) {
-        fclose(file);
-        booter_report("[Booter] Cannot seek file: %s\n", path);
-        return false;
-    }
-    int64_t file_size = _ftelli64(file);
-    if (file_size < 0 || (uint64_t)file_size > maximum_size) {
-        fclose(file);
-        booter_report("[Booter] File is too large: %s\n", path);
-        return false;
-    }
-    if (_fseeki64(file, 0, SEEK_SET) != 0) {
-        fclose(file);
-        booter_report("[Booter] Cannot seek file: %s\n", path);
-        return false;
-    }
-    size_t expected = (size_t)file_size;
-    size_t received = fread(destination, 1, expected, file);
-    fclose(file);
-    if (received != expected) {
-        booter_report("[Booter] Cannot read file: %s\n", path);
-        return false;
-    }
-    *actual_size = (uint64_t)file_size;
-    return true;
 }
 
 bool booter_load_config(const char *config_path, BootConfig_t *config) {
@@ -135,12 +105,18 @@ bool booter_load_config(const char *config_path, BootConfig_t *config) {
         booter_report("[Booter] Invalid BootLoader path\n");
         return false;
     }
+    const uint8_t *keyboard_path_bytes = bytes + BOOT_CONFIG_OFFSET_KEYBOARD_FIRMWARE_PATH;
+    if (memchr(keyboard_path_bytes, 0, KEYBOARD_FIRMWARE_PATH_CAPACITY) == NULL) {
+        booter_report("[Booter] Invalid keyboard firmware path\n");
+        return false;
+    }
 
     memset(config, 0, sizeof(BootConfig_t));
     config->memory_size = memory_size;
     config->reset_vector = reset_vector;
     config->bootloader_load_address = bootloader_load_address;
     memcpy(config->bootloader_path, path_bytes, BOOTLOADER_PATH_CAPACITY);
+    memcpy(config->keyboard_firmware_path, keyboard_path_bytes, KEYBOARD_FIRMWARE_PATH_CAPACITY);
     return true;
 }
 

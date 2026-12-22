@@ -1,19 +1,19 @@
-#include "../Assembler/assembler.h"
-#include "../CPU/boot.h"
-#include "../CPU/cpu.h"
-#include "../CPU/inst.h"
-#include "../CPU/mmu_io.h"
-#include "../Devices/clock.h"
-#include "../Devices/mmio.h"
-#include "../Devices/terminal.h"
-#include "../Image/image_format.h"
-#include "../SSD/ssd.h"
+#include "../../Assembler/assembler.h"
+#include "../../CPU/boot.h"
+#include "../../CPU/cpu.h"
+#include "../../CPU/inst.h"
+#include "../../CPU/mmu_io.h"
+#include "../../Devices/clock.h"
+#include "../../Devices/mmio.h"
+#include "../../Devices/terminal.h"
+#include "../../Image/image_format.h"
+#include "../../SSD/ssd.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define TEST_BOOTLOADER_SOURCE "BootLoader/bootloader.asm"
+#define TEST_BOOTLOADER_SOURCE "Firmware/BootLoader/bootloader.asm"
 #define TEST_BOOTLOADER_IMAGE ".temp/bootloader_test_image.img"
 #define TEST_CONFIG_PATH ".temp/bootloader_test_config.bin"
 #define TEST_SSD_IMAGE ".temp/bootloader_test_ssd.bin"

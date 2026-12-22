@@ -7,6 +7,8 @@
 
 #define TEST_CONFIG_PATH ".temp/boot_test_config.bin"
 #define TEST_BAD_CONFIG_PATH ".temp/boot_test_bad_config.bin"
+#define TEST_KEYBOARD_CONFIG_PATH ".temp/boot_test_keyboard_config.bin"
+#define TEST_BAD_KEYBOARD_CONFIG_PATH ".temp/boot_test_bad_keyboard_config.bin"
 #define TEST_BOOTLOADER_PATH ".temp/boot_test_bootloader.bin"
 #define TEST_MEMORY_SIZE 0x4000ULL
 #define TEST_RESET_VECTOR 0x200ULL
@@ -59,7 +61,8 @@ static bool build_config(
     uint64_t memory_size,
     uint64_t reset_vector,
     uint64_t bootloader_load_address,
-    const char *bootloader_path
+    const char *bootloader_path,
+    const char *keyboard_firmware_path
 ) {
     uint8_t bytes[BOOT_CONFIG_SIZE];
     memset(bytes, 0, sizeof(bytes));
@@ -71,12 +74,21 @@ static bool build_config(
         return false;
     }
     memcpy(bytes + BOOT_CONFIG_OFFSET_BOOTLOADER_PATH, bootloader_path, path_length);
+    if (keyboard_firmware_path != NULL) {
+        size_t keyboard_length = strlen(keyboard_firmware_path);
+        if (keyboard_length >= KEYBOARD_FIRMWARE_PATH_CAPACITY) {
+            return false;
+        }
+        memcpy(bytes + BOOT_CONFIG_OFFSET_KEYBOARD_FIRMWARE_PATH, keyboard_firmware_path, keyboard_length);
+    }
     return write_file(path, bytes, sizeof(bytes));
 }
 
 int main(void) {
     remove(TEST_CONFIG_PATH);
     remove(TEST_BAD_CONFIG_PATH);
+    remove(TEST_KEYBOARD_CONFIG_PATH);
+    remove(TEST_BAD_KEYBOARD_CONFIG_PATH);
     remove(TEST_BOOTLOADER_PATH);
 
     uint8_t code[TEST_CODE_SIZE];
@@ -120,7 +132,14 @@ int main(void) {
 
     test_check(write_file(TEST_BOOTLOADER_PATH, image, sizeof(image)), "write BootLoader image container");
     test_check(
-        build_config(TEST_CONFIG_PATH, TEST_MEMORY_SIZE, TEST_RESET_VECTOR, TEST_BOOTLOADER_LOAD_ADDRESS, TEST_BOOTLOADER_PATH),
+        build_config(
+            TEST_CONFIG_PATH,
+            TEST_MEMORY_SIZE,
+            TEST_RESET_VECTOR,
+            TEST_BOOTLOADER_LOAD_ADDRESS,
+            TEST_BOOTLOADER_PATH,
+            NULL
+        ),
         "write config binary"
     );
 
@@ -132,8 +151,47 @@ int main(void) {
             && loader.config.memory_size == TEST_MEMORY_SIZE
             && loader.config.reset_vector == TEST_RESET_VECTOR
             && loader.config.bootloader_load_address == TEST_BOOTLOADER_LOAD_ADDRESS
-            && strcmp(loader.config.bootloader_path, TEST_BOOTLOADER_PATH) == 0,
-        "parsed config fields match"
+            && strcmp(loader.config.bootloader_path, TEST_BOOTLOADER_PATH) == 0
+            && loader.config.keyboard_firmware_path[0] == '\0',
+        "parsed config fields match and old config leaves keyboard firmware empty"
+    );
+    test_check(
+        build_config(
+            TEST_KEYBOARD_CONFIG_PATH,
+            TEST_MEMORY_SIZE,
+            TEST_RESET_VECTOR,
+            TEST_BOOTLOADER_LOAD_ADDRESS,
+            TEST_BOOTLOADER_PATH,
+            "firmware/keyboard.img"
+        ),
+        "write config with keyboard firmware path"
+    );
+    BootConfig_t keyboard_config;
+    test_check(
+        booter_load_config(TEST_KEYBOARD_CONFIG_PATH, &keyboard_config)
+            && strcmp(keyboard_config.keyboard_firmware_path, "firmware/keyboard.img") == 0,
+        "keyboard firmware path parsed from config"
+    );
+
+    uint8_t invalid_keyboard_bytes[BOOT_CONFIG_SIZE];
+    memset(invalid_keyboard_bytes, 0, sizeof(invalid_keyboard_bytes));
+    write_le64(invalid_keyboard_bytes + BOOT_CONFIG_OFFSET_MEMORY_SIZE, TEST_MEMORY_SIZE);
+    write_le64(invalid_keyboard_bytes + BOOT_CONFIG_OFFSET_RESET_VECTOR, TEST_RESET_VECTOR);
+    write_le64(invalid_keyboard_bytes + BOOT_CONFIG_OFFSET_BOOTLOADER_LOAD_ADDRESS, TEST_BOOTLOADER_LOAD_ADDRESS);
+    memcpy(invalid_keyboard_bytes + BOOT_CONFIG_OFFSET_BOOTLOADER_PATH, TEST_BOOTLOADER_PATH, strlen(TEST_BOOTLOADER_PATH));
+    memset(
+        invalid_keyboard_bytes + BOOT_CONFIG_OFFSET_KEYBOARD_FIRMWARE_PATH,
+        'A',
+        KEYBOARD_FIRMWARE_PATH_CAPACITY
+    );
+    test_check(
+        write_file(TEST_BAD_KEYBOARD_CONFIG_PATH, invalid_keyboard_bytes, sizeof(invalid_keyboard_bytes)),
+        "write config with unterminated keyboard firmware path"
+    );
+    BootConfig_t rejected_keyboard_config;
+    test_check(
+        !booter_load_config(TEST_BAD_KEYBOARD_CONFIG_PATH, &rejected_keyboard_config),
+        "reject unterminated keyboard firmware path"
     );
 
     CPU_t *cpu = booter_boot(&loader);
@@ -177,7 +235,14 @@ int main(void) {
     }
 
     test_check(
-        build_config(TEST_BAD_CONFIG_PATH, TEST_MEMORY_SIZE, TEST_RESET_VECTOR + 1, TEST_BOOTLOADER_LOAD_ADDRESS, TEST_BOOTLOADER_PATH),
+        build_config(
+            TEST_BAD_CONFIG_PATH,
+            TEST_MEMORY_SIZE,
+            TEST_RESET_VECTOR + 1,
+            TEST_BOOTLOADER_LOAD_ADDRESS,
+            TEST_BOOTLOADER_PATH,
+            NULL
+        ),
         "write misaligned config"
     );
     BootConfig_t rejected_config;
@@ -185,6 +250,8 @@ int main(void) {
 
     remove(TEST_CONFIG_PATH);
     remove(TEST_BAD_CONFIG_PATH);
+    remove(TEST_KEYBOARD_CONFIG_PATH);
+    remove(TEST_BAD_KEYBOARD_CONFIG_PATH);
     remove(TEST_BOOTLOADER_PATH);
 
     if (failures != 0) {

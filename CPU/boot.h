@@ -8,6 +8,7 @@
 #define BOOT_CONFIG_SIZE 2048U
 #define BOOTLOADER_MAX_SIZE 4096U
 #define BOOTLOADER_PATH_CAPACITY 1024U
+#define KEYBOARD_FIRMWARE_PATH_CAPACITY 512U
 
 enum BootConfigOffset {
     BOOT_CONFIG_OFFSET_MEMORY_SIZE = 0x000,
@@ -16,6 +17,8 @@ enum BootConfigOffset {
     BOOT_CONFIG_OFFSET_RESERVED = 0x018,
     BOOT_CONFIG_OFFSET_BOOTLOADER_PATH = 0x020,
     BOOT_CONFIG_OFFSET_BOOTLOADER_PATH_END = 0x420,
+    BOOT_CONFIG_OFFSET_KEYBOARD_FIRMWARE_PATH = 0x420,
+    BOOT_CONFIG_OFFSET_KEYBOARD_FIRMWARE_PATH_END = 0x620,
 };
 
 struct BootConfig {
@@ -23,6 +26,7 @@ struct BootConfig {
     uint64_t reset_vector;
     uint64_t bootloader_load_address;
     char bootloader_path[BOOTLOADER_PATH_CAPACITY];
+    char keyboard_firmware_path[KEYBOARD_FIRMWARE_PATH_CAPACITY];
 };
 typedef struct BootConfig BootConfig_t;
 

@@ -471,6 +471,37 @@ static void test_interrupt_delivery(void) {
     );
 
     reset_cpu(cpu, 0x100);
+    cpu->csr_vector_base = 0x3000ULL;
+    set_vector(cpu, 0x3000ULL, CPU_VECTOR_KEYBOARD_INTERRUPT, 0x500ULL);
+    must_write_word(cpu, 0x100, csr_inst(SYSTEM_CSR_SET, CPU_CSR_STATUS, NR1));
+    must_write_word(cpu, 0x108, scalar_add_imm(NRA, 1, NRA));
+    must_write_word(cpu, 0x110, halt_inst());
+    must_write_word(cpu, 0x500, csr_inst(SYSTEM_CSR_GET, CPU_CSR_EPC, NR3));
+    must_write_word(cpu, 0x508, csr_inst(SYSTEM_CSR_GET, CPU_CSR_CAUSE, NR4));
+    must_write_word(cpu, 0x510, base_inst(LOAD, NR6, 0, NR9, 0, 0, 0));
+    must_write_word(cpu, 0x518, base_inst(STR, NR8, 0, NR7, 0, 0, 0));
+    must_write_word(cpu, 0x520, eret_inst());
+    cpu->reg_s[NR1] = CPU_STATUS_IE;
+    cpu->reg_s[NR6] = MMIO_INTC_BASE + INTC_MMIO_REGISTER_PENDING;
+    cpu->reg_s[NR7] = MMIO_INTC_BASE + INTC_MMIO_REGISTER_CLEAR;
+    cpu->reg_s[NR8] = 1ULL << INTC_LINE_KEYBOARD;
+    cpu->reg_s[NRA] = 0;
+    __atomic_store_n(&controller.pending, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&controller.enable, 1ULL << INTC_LINE_KEYBOARD, __ATOMIC_RELEASE);
+    intc_raise(&controller, INTC_LINE_KEYBOARD);
+    run_cpu(cpu);
+    test_check(
+        !cpu->is_fault && cpu->is_halt
+            && cpu->reg_s[NR3] == 0x108ULL
+            && cpu->reg_s[NR4] == (CPU_CAUSE_INTERRUPT | CPU_VECTOR_KEYBOARD_INTERRUPT)
+            && cpu->reg_s[NR9] == (1ULL << INTC_LINE_KEYBOARD)
+            && cpu->reg_s[NRA] == 1ULL
+            && (__atomic_load_n(&controller.pending, __ATOMIC_ACQUIRE) & INTC_LINE_MASK) == 0
+            && cpu->csr_cause == (CPU_CAUSE_INTERRUPT | CPU_VECTOR_KEYBOARD_INTERRUPT),
+        "keyboard interrupt maps INTC line 3 to vector 19"
+    );
+
+    reset_cpu(cpu, 0x100);
     must_write_word(cpu, 0x100, halt_inst());
     __atomic_store_n(&controller.pending, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&controller.enable, 1ULL << INTC_LINE_SOFTWARE, __ATOMIC_RELEASE);

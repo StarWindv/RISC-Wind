@@ -2,7 +2,9 @@
 #include "./cpu.h"
 #include "./mmu_io.h"
 #include "../Devices/clock.h"
+#include "../Devices/host_keyboard.h"
 #include "../Devices/interrupt_controller.h"
+#include "../Devices/keyboard_controller.h"
 #include "../Devices/mmio.h"
 #include "../Devices/terminal.h"
 #include "../SSD/ssd.h"
@@ -43,6 +45,10 @@ static bool disk_bridge_submit(
     request.memory_address = memory_address;
     request.status_address = status_address;
     return ssd_submit(bridge->ssd, &request);
+}
+
+static void keyboard_host_event(void *context, const HostKeyEvent_t *event) {
+    keyboard_controller_push_host_event((KeyboardController_t *)context, event);
 }
 
 static void print_usage(const char *program) {
@@ -92,44 +98,62 @@ int main(int argc, char **argv) {
     ClockDevice_t clock_device;
     MMUIODevice_t mmu_io_device;
     InterruptController_t interrupt_controller;
+    KeyboardController_t keyboard_controller;
+    HostKeyboard_t host_keyboard;
+    memset(&host_keyboard, 0, sizeof(host_keyboard));
     MMIOBus_t bus;
     mmio_bus_init(&bus);
     terminal_device_init(&terminal_device, &terminal);
+    bool clock_initialized = false;
+    bool keyboard_initialized = false;
+    bool host_keyboard_started = false;
+    SSD_t *ssd = NULL;
+    struct DiskBridge bridge;
+    bridge.ssd = NULL;
+    int exit_code = 1;
+
     if (!clock_device_init(&clock_device)) {
         fprintf(stderr, "emulator: failed to initialize clock device\n");
-        cpu_destroy(cpu);
-        free(cpu);
-        return 1;
+        goto cleanup;
     }
+    clock_initialized = true;
     if (!mmu_io_device_init(&mmu_io_device, &cpu->mmu) || !intc_init(&interrupt_controller)) {
         fprintf(stderr, "emulator: failed to initialize devices\n");
-        clock_device_destroy(&clock_device);
-        cpu_destroy(cpu);
-        free(cpu);
-        return 1;
+        goto cleanup;
     }
+    if (!keyboard_controller_init(&keyboard_controller, loader.config.keyboard_firmware_path)) {
+        fprintf(stderr, "emulator: failed to initialize keyboard controller\n");
+        goto cleanup;
+    }
+    keyboard_initialized = true;
     clock_device_attach_interrupt_controller(&clock_device, &interrupt_controller);
+    keyboard_controller_attach_interrupt_controller(&keyboard_controller, &interrupt_controller);
     MMIODevice_t terminal_mmio = terminal_device_mmio(&terminal_device);
     MMIODevice_t clock_mmio = clock_device_mmio(&clock_device);
     MMIODevice_t mmu_mmio = mmu_io_device_mmio(&mmu_io_device);
     MMIODevice_t intc_mmio_device = intc_mmio(&interrupt_controller);
+    MMIODevice_t keyboard_mmio_device = keyboard_controller_mmio(&keyboard_controller);
     if (!mmio_bus_register(&bus, &terminal_mmio)
         || !mmio_bus_register(&bus, &clock_mmio)
         || !mmio_bus_register(&bus, &mmu_mmio)
-        || !mmio_bus_register(&bus, &intc_mmio_device)) {
+        || !mmio_bus_register(&bus, &intc_mmio_device)
+        || !mmio_bus_register(&bus, &keyboard_mmio_device)) {
         fprintf(stderr, "emulator: failed to register MMIO devices\n");
-        clock_device_destroy(&clock_device);
-        cpu_destroy(cpu);
-        free(cpu);
-        return 1;
+        goto cleanup;
     }
     cpu_attach_mmio(cpu, &bus);
     cpu_attach_terminal(cpu, &terminal);
     cpu_attach_interrupt_controller(cpu, &interrupt_controller);
 
-    SSD_t *ssd = NULL;
-    struct DiskBridge bridge;
-    bridge.ssd = NULL;
+    if (keyboard_controller_has_firmware(&keyboard_controller)) {
+        if (!host_keyboard_init(&host_keyboard, keyboard_host_event, &keyboard_controller)
+            || !host_keyboard_start(&host_keyboard)) {
+            fprintf(stderr, "emulator: failed to start keyboard input\n");
+            goto cleanup;
+        }
+        host_keyboard_started = true;
+    }
+
     if (disk_path != NULL) {
         SSDGuestMemory_t guest_memory;
         guest_memory.context = cpu;
@@ -139,10 +163,7 @@ int main(int argc, char **argv) {
         ssd = ssd_open(disk_path, &guest_memory, &ssd_error);
         if (ssd == NULL) {
             fprintf(stderr, "emulator: failed to open disk image (error %d)\n", (int)ssd_error);
-            clock_device_destroy(&clock_device);
-            cpu_destroy(cpu);
-            free(cpu);
-            return 1;
+            goto cleanup;
         }
         bridge.ssd = ssd;
         cpu_attach_disk(cpu, disk_bridge_submit, &bridge);
@@ -153,18 +174,31 @@ int main(int argc, char **argv) {
     while (!cpu->is_halt) {
         step_cpu(cpu);
         steps++;
+        if (keyboard_controller_has_firmware(&keyboard_controller)
+            && (steps % KEYBOARD_MCU_STEP_INTERVAL) == 0) {
+            keyboard_controller_step(&keyboard_controller, KEYBOARD_MCU_STEP_QUANTUM);
+        }
         if (max_steps != 0 && steps >= max_steps) {
             break;
         }
     }
+    exit_code = cpu->is_fault ? 2 : 0;
 
+cleanup:
+    if (host_keyboard_started) {
+        host_keyboard_stop(&host_keyboard);
+    }
     if (ssd != NULL) {
         ssd_set_completion_callback(ssd, NULL, NULL);
         ssd_close(ssd);
     }
-    clock_device_destroy(&clock_device);
-    int result = cpu->is_fault ? 2 : 0;
+    if (keyboard_initialized) {
+        keyboard_controller_destroy(&keyboard_controller);
+    }
+    if (clock_initialized) {
+        clock_device_destroy(&clock_device);
+    }
     cpu_destroy(cpu);
     free(cpu);
-    return result;
+    return exit_code;
 }
