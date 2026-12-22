@@ -192,12 +192,12 @@ TRAP SOFT "Software Trap", 无操作数的显式软件陷阱:
  2. 通用寄存器: [ NR1, NR2, ..., NR9, NRA ]
 
 助记符:
- 1. 内存与寄存器: [ LOAD, ALOAD, STR, STRA, STRAI, COPY, ASTR ]         (7)
- 2. ALU     : [ SADD, SSUB, NANDT, LSFT, LRSFT ]                       (5)
- 3. 跳转族  : [ JMP, JZ, JNZ ]                                        (3)
- 4. CPU 状态: [ HALT, TRAP ]                                          (2)
+ 1. 内存与寄存器: [ LOAD, ALOAD, STR, STRA, STRAI, COPY, ASTR ]       (7)
+ 2. ALU      : [ SADD, SSUB, NANDT, LSFT, LRSFT ]                     (5)
+ 3. 跳转族   : [ JMP, JZ, JNZ ]                                       (3)
+ 4. CPU 状态 : [ HALT, TRAP ]                                         (2)
  5. 系统/特权: [ CSR, ERET ]                                          (2)
- 6. 比较    : [ LGR ]                                                 (1)
+ 6. 比较     : [ LGR ]                                                (1)
 
 共计:
  6 + 10 = 16 通用/具名寄存器
