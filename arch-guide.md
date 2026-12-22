@@ -75,25 +75,29 @@
 
 用于砍掉特殊括号语法, 变量在非对应指令下都直接取内容, 而不是传统的直接操作地址
 
-LOAD  访存, "LOAD var rd": 将 var 对应内存中的值(64-bit)装载进寄存器 rd, 只能用于搬内容
-ALOAD "Address Load", 访存, "ALOAD var rd":
-      将 var 的值视为地址, 解引用取出此地址中存储的值(64-bit), 装载进寄存器 rd
+LOAD  访存, "LOAD var rd": 将 var 对应内存中的值(64-bit)装载进寄存器 rd, 只能用于搬内容<br><br>
+ALOAD "Address Load", 访存, "ALOAD var rd":<br>
+      将 var 的值视为地址, 解引用取出此地址中存储的值(64-bit), 装载进寄存器 rd<br>
 
-STR   访存, "STR reg var": 将寄存器 reg 的值(64-bit)直接存入变量 var 的内存
-STRAI 访存, 将立即数的值存入给定内存,
-      例如 "STRAI 4, 65534 value",
-      它表示 immlen=4, 立即数位宽为 2^4=16-bit, 65534 在此位宽内, 然后存入value的内存里
-      immlen 表示位数指数: 立即数位宽 = 2^immlen 位
-      例如 immlen=2 对应 4-bit 位宽, 最大值为 0b1111
-      imm 字段为 36-bit: 低 32-bit 存放立即数值, 高 4-bit (bit35~32) 作为指示位
-      立即数值最多 32-bit, 因此 immlen 只允许 0~5 (对应 1/2/4/8/16/32-bit 位宽)
-      更长的立即数以后由汇编器生成多条指令拼装
-STRA  访存, "STRA reg var": reg 中存储的是一个地址, 以该地址读取内存内容,
-      并把读到的值(64-bit)存入 var, 属于间接读
-ASTR  访存, 将rd的值视为地址, 把s1的内容写入rd给出的地址
-      两个参数均为寄存器; "写入地址来自寄存器值"
-      "Address Store"
-      "ASTR NR1 NR2"
+STR   访存, "STR reg var": 将寄存器 reg 的值(64-bit)直接存入变量 var 的内存<br><br>
+STRAI 访存, 将立即数的值存入给定内存,<br>
+      例如 "STRAI 4, 65534 value",<br>
+      它表示 immlen=4, 立即数位宽为 2^4=16-bit, 65534 在此位宽内, 然后存入value的内存里<br>
+      immlen 表示位数指数: 立即数位宽 = 2^immlen 位<br>
+      例如 immlen=2 对应 4-bit 位宽, 最大值为 0b1111<br>
+      imm 字段为 36-bit: 低 32-bit 存放立即数值, 高 4-bit (bit35~32) 作为指示位<br>
+      立即数值最多 32-bit, 因此 immlen 只允许 0~5 (对应 1/2/4/8/16/32-bit 位宽)<br>
+      更长的立即数以后由汇编器生成多条指令拼装<br><br>
+STRA  访存, "STRA reg var": reg 中存储的是一个地址, 以该地址读取内存内容,<br>
+      并把读到的值(64-bit)存入 var, 属于间接读<br><br>
+ASTR  访存, 将rd的值视为地址, 把s1的内容写入rd给出的地址<br>
+      两个参数均为寄存器; "写入地址来自寄存器值"<br>
+      "Address Store"<br>
+      "ASTR NR1 NR2"<br>
+
+> 很遗憾, 设计上确实很美好, 但是由于 INST 的设计问题,<br>
+> 导致 STR/ASTR 和各种 LOAD 都变成了 s1/s2 可以接受任意寄存器/变量的情况<br>
+> 它不再那么的简洁且正交了, 我很痛苦
 
 从内存中读取时一次得到寄存器宽度(64-bit)的值, 写入时同样写入 64-bit
 
@@ -233,7 +237,7 @@ TRAP SOFT "Software Trap", 无操作数的显式软件陷阱:
 
 此汇编的书写:
 
-[Action] [Group] <Receiver>
+[Action] \[Group] \<Receiver>
  * 读作 "Action from(if) Group to Receiver"
 
 此处各括号仅做位置标记, 实际书写时不应存在
@@ -366,14 +370,14 @@ HALT: 永久停机, 拦截后续取指; 当前设计不因中断唤醒 HALT.
 文档中的"真机"均指当前 Windows 主机.
 配置以固定偏移的裸二进制文件存放(小端序, 固定 2048 字节):
 
-| 偏移 | 大小 | 字段 | 说明 |
-|---|---|---|---|
-| `0x000` | 8 | `memory_size` | CPU 总内存量(字节), `uint64` |
-| `0x008` | 8 | `reset_vector` | 复位后 `NIP` 指向地址, 客户机物理字节地址, `uint64`, 8 字节对齐 |
-| `0x010` | 8 | `bootloader_load_address` | BootLoader 装入客户机内存的物理地址, `uint64`, 8 字节对齐 |
-| `0x018` | 8 | 保留 | 填 0 |
-| `0x020` | 1024 | `bootloader_path` | BootLoader 独立文件在真机(Windows)上的路径, UTF-8, NUL 结尾, 剩余补 0 |
-| `0x420` | 992 | 保留 | 填 0 |
+| 偏移    | 大小 | 字段                      | 说明                                                                  |
+|---------|------|---------------------------|-----------------------------------------------------------------------|
+| `0x000` | 8    | `memory_size`             | CPU 总内存量(字节), `uint64`                                          |
+| `0x008` | 8    | `reset_vector`            | 复位后 `NIP` 指向地址, 客户机物理字节地址, `uint64`, 8 字节对齐       |
+| `0x010` | 8    | `bootloader_load_address` | BootLoader 装入客户机内存的物理地址, `uint64`, 8 字节对齐             |
+| `0x018` | 8    | 保留                      | 填 0                                                                  |
+| `0x020` | 1024 | `bootloader_path`         | BootLoader 独立文件在真机(Windows)上的路径, UTF-8, NUL 结尾, 剩余补 0 |
+| `0x420` | 992  | 保留                      | 填 0                                                                  |
 
 BooterLoader 使用约定:
  - `memory_size` 需在当前允许的最大值内
@@ -520,20 +524,20 @@ BootLoader 由本 ISA 汇编编写并由汇编器编译为独立固件镜像(段
 
 本节新增名称均按英文全称/体系结构通用术语命名, 不引入操作系统专属语义:
 
-| 名称 | 来源/全称 | 说明 |
-|---|---|---|
-| `CSR` | **Control and Status Register** | 通用体系结构术语(与 RISC-V CSR 概念同源), 访问 CPU 特殊寄存器 |
-| `CSR GET/SET/XCHG` | 普通英文 get/set/exchange | 读/写/原子交换 CSR |
-| `ERET` | **Exception Return** | 异常返回(与 ARM `ERET`、RISC-V `xRET` 同类控制流指令) |
-| `STATUS` | CPU 状态寄存器 | 位: `IE`=Interrupt Enable, `PIE`=Previous IE, `MODE`=当前特权, `PMODE`=Previous Mode |
-| `EPC` | **Exception Program Counter** | 异常/中断返回地址(通用体系结构术语) |
-| `CAUSE` | trap cause | 异常/中断原因(同 RISC-V `mcause/scause` 概念) |
-| `FAULT_ADDR` | fault address | 内存/MMIO 异常地址(同 ARM `FAR`/x86 `CR2` 概念) |
-| `VECTOR_BASE` | vector table base | 向量表基址 |
-| `SCRATCH` | generic scratch register | 通用暂存 CSR(同 RISC-V `sscratch` 概念); 不是专用内核寄存器, 由软件自行使用 |
-| `TRAP SOFT` | **Software Trap** | 通用显式软件陷阱, 不定义 syscall 编号 |
-| `INTC` | **Interrupt Controller** | 外部中断控制器外设 |
-| `PENDING/ENABLE/CLEAR/TRIGGER` | 普通英文 | pending 锁存/使能掩码/写 1 清除/软件触发 |
+| 名称                           | 来源/全称                       | 说明                                                                                 |
+|--------------------------------|---------------------------------|--------------------------------------------------------------------------------------|
+| `CSR`                          | **Control and Status Register** | 通用体系结构术语(与 RISC-V CSR 概念同源), 访问 CPU 特殊寄存器                        |
+| `CSR GET/SET/XCHG`             | 普通英文 get/set/exchange       | 读/写/原子交换 CSR                                                                   |
+| `ERET`                         | **Exception Return**            | 异常返回(与 ARM `ERET`、RISC-V `xRET` 同类控制流指令)                                |
+| `STATUS`                       | CPU 状态寄存器                  | 位: `IE`=Interrupt Enable, `PIE`=Previous IE, `MODE`=当前特权, `PMODE`=Previous Mode |
+| `EPC`                          | **Exception Program Counter**   | 异常/中断返回地址(通用体系结构术语)                                                  |
+| `CAUSE`                        | trap cause                      | 异常/中断原因(同 RISC-V `mcause/scause` 概念)                                        |
+| `FAULT_ADDR`                   | fault address                   | 内存/MMIO 异常地址(同 ARM `FAR`/x86 `CR2` 概念)                                      |
+| `VECTOR_BASE`                  | vector table base               | 向量表基址                                                                           |
+| `SCRATCH`                      | generic scratch register        | 通用暂存 CSR(同 RISC-V `sscratch` 概念); 不是专用内核寄存器, 由软件自行使用          |
+| `TRAP SOFT`                    | **Software Trap**               | 通用显式软件陷阱, 不定义 syscall 编号                                                |
+| `INTC`                         | **Interrupt Controller**        | 外部中断控制器外设                                                                   |
+| `PENDING/ENABLE/CLEAR/TRIGGER` | 普通英文                        | pending 锁存/使能掩码/写 1 清除/软件触发                                             |
 
 #### 2.10.2 编码
 
@@ -567,17 +571,17 @@ BootLoader 由本 ISA 汇编编写并由汇编器编译为独立固件镜像(段
 
 - 同步异常原因向量:
 
-| 向量 | CAUSE 含义 | FAULT_ADDR |
-|---|---|---|
-| 0 | 保留 | 0 |
-| 1 | 非法指令(非法编码/立即数/CSR/特权/User 执行 ERET 等) | 0 |
-| 2 | 内存访问异常(RAM 越界/MMU 拒绝) | 访问地址 |
-| 3 | MMIO 访问异常(设备错误/未映射/User 访问 MMIO/取指 MMIO) | 访问地址 |
-| 4 | 磁盘 trap 投递错误 | 0 |
-| 5 | `TRAP SOFT` 软件陷阱 | 0 |
-| 16 | Timer 中断(line 0) | 0 |
-| 17 | Disk 完成中断(line 1) | 0 |
-| 18 | Software 中断(line 2) | 0 |
+| 向量 | CAUSE 含义                                              | FAULT_ADDR |
+|------|---------------------------------------------------------|------------|
+| 0    | 保留                                                    | 0          |
+| 1    | 非法指令(非法编码/立即数/CSR/特权/User 执行 ERET 等)    | 0          |
+| 2    | 内存访问异常(RAM 越界/MMU 拒绝)                         | 访问地址   |
+| 3    | MMIO 访问异常(设备错误/未映射/User 访问 MMIO/取指 MMIO) | 访问地址   |
+| 4    | 磁盘 trap 投递错误                                      | 0          |
+| 5    | `TRAP SOFT` 软件陷阱                                    | 0          |
+| 16   | Timer 中断(line 0)                                      | 0          |
+| 17   | Disk 完成中断(line 1)                                   | 0          |
+| 18   | Software 中断(line 2)                                   | 0          |
 
 - `CAUSE` 布局: bit63=1 表示中断, 0 表示同步异常; bit7~0 为向量号; 其余位 0.
 - 进入 trap 的硬件动作:
