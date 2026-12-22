@@ -12,7 +12,15 @@ RISC-Wind 是一套完整的自定义 64 位指令集 (ISA) 实验平台(简称"
 
 ISA、指令编码与系统机制的精确定义见 [`arch-guide.md`](arch-guide.md); 本文档侧重整体介绍、构建方法和程序开发流程. 
 
-> 你或许想看看[这个](https://github.com/StarWindv/M2-Planet-Wind), 我们令一个修改过的[M2-Planet](https://github.com/oriansj/M2-Planet)运行在了 Wind 上, 并且以 Wind 为后端自举了它自身
+---
+
+> 你或许想看看[这个](https://github.com/StarWindv/M2-Planet-Wind),<br>
+> 我们令一个修改过的[M2-Planet](https://github.com/oriansj/M2-Planet)运行在了 Wind 上, 并且以 Wind 为后端自举了它自身
+
+---
+
+> 如果有对 libc 的需求, 为什么不看看[这个](https://github.com/starwindv/picolibc-wind)呢?<br>
+> 这是我们修改过的[picolibc](https://github.com/picolibc/picolibc), 还附带了软浮点支持 (Wind 还没有 FPR)
 
 ---
 
