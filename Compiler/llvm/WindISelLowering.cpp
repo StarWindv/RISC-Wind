@@ -53,6 +53,15 @@ WindTargetLowering::WindTargetLowering(const WindTargetMachine &TM,
   setOperationAction(ISD::UDIV, MVT::i64, Custom);
   setOperationAction(ISD::SREM, MVT::i64, Custom);
   setOperationAction(ISD::UREM, MVT::i64, Custom);
+  // These high-multiply/divrem nodes are not selectable; keep generic
+  // division-by-constant combine from introducing them instead of the
+  // runtime libcalls above.
+  setOperationAction(ISD::MULHU, MVT::i64, Expand);
+  setOperationAction(ISD::MULHS, MVT::i64, Expand);
+  setOperationAction(ISD::UMUL_LOHI, MVT::i64, Expand);
+  setOperationAction(ISD::SMUL_LOHI, MVT::i64, Expand);
+  setOperationAction(ISD::UDIVREM, MVT::i64, Expand);
+  setOperationAction(ISD::SDIVREM, MVT::i64, Expand);
   setOperationAction(ISD::SRA, MVT::i64, Custom);
   setOperationAction(ISD::SETCC, MVT::i64, Custom);
   setOperationAction(ISD::SELECT, MVT::i64, Custom);
