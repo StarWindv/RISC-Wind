@@ -8,7 +8,12 @@
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
 #include "llvm/CodeGen/SelectionDAG.h"
+#include "llvm/IR/DataLayout.h"
+#include "llvm/IR/Function.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/raw_ostream.h"
+
+#include <algorithm>
 
 using namespace llvm;
 
@@ -168,6 +173,17 @@ void WindDAGToDAGISel::Select(SDNode *N) {
       return;
     }
     report_fatal_error("Wind: unsupported bitcast");
+  }
+  case ISD::SIGN_EXTEND_INREG: {
+    EVT Inner = cast<VTSDNode>(N->getOperand(1))->getVT();
+    unsigned Width = Inner.getSizeInBits();
+    SDValue WidthImm = CurDAG->getTargetConstant(Width, DL, MVT::i64);
+    SDValue Ops[] = {N->getOperand(0), WidthImm};
+    SDNode *ResNode = CurDAG->getMachineNode(Wind::P_SEXT, DL,
+                                             N->getValueType(0), Ops);
+    ReplaceUses(SDValue(N, 0), SDValue(ResNode, 0));
+    CurDAG->RemoveDeadNode(N);
+    return;
   }
   case ISD::TRUNCATE:
   case ISD::ZERO_EXTEND:
@@ -337,6 +353,77 @@ void WindDAGToDAGISel::Select(SDNode *N) {
         Direct ? Wind::P_CALL : Wind::P_CALLR, DL, VTs, Ops);
     ReplaceUses(SDValue(N, 0), SDValue(Res, 0));
     ReplaceUses(SDValue(N, 1), SDValue(Res, 1));
+    CurDAG->RemoveDeadNode(N);
+    return;
+  }
+  case ISD::VASTART: {
+    SDValue Chain = N->getOperand(0);
+    SDValue Valist = N->getOperand(1);
+    const MachineFunction &MF = CurDAG->getMachineFunction();
+    const Function &F = MF.getFunction();
+    const DataLayout &DLayout = F.getParent()->getDataLayout();
+    uint64_t Offset = 0;
+    for (const Argument &A : F.args()) {
+      Type *Ty = A.getType();
+      uint64_t Size = DLayout.getTypeAllocSize(Ty).getFixedValue();
+      unsigned Align = std::max<unsigned>(8, DLayout.getABITypeAlign(Ty).value());
+      uint64_t SlotSize = std::max<uint64_t>(8, alignTo(Size, 8));
+      Offset = alignTo(Offset, Align);
+      Offset += SlotSize;
+    }
+    MachineFrameInfo &MFI = CurDAG->getMachineFunction().getFrameInfo();
+    int FI = MFI.CreateFixedObject(8, (int64_t)Offset, true);
+    SDValue TFI = CurDAG->getTargetFrameIndex(FI, MVT::i64);
+    SDNode *AddrNode =
+        CurDAG->getMachineNode(Wind::P_FRAMEADDR, DL, MVT::i64, TFI);
+    SDValue Ops[] = {SDValue(AddrNode, 0), Valist, Chain};
+    SDNode *Res = CurDAG->getMachineNode(Wind::W_STORE, DL, MVT::Other, Ops);
+    ReplaceUses(SDValue(N, 0), SDValue(Res, 0));
+    CurDAG->RemoveDeadNode(N);
+    return;
+  }
+  case ISD::VAEND: {
+    ReplaceUses(SDValue(N, 0), N->getOperand(0));
+    CurDAG->RemoveDeadNode(N);
+    return;
+  }
+  case ISD::VACOPY: {
+    SDValue Chain = N->getOperand(0);
+    SDValue Dst = N->getOperand(1);
+    SDValue Src = N->getOperand(2);
+    SDVTList LoadVTs = CurDAG->getVTList(MVT::i64, MVT::Other);
+    SDValue LoadOps[] = {Src, Chain};
+    SDNode *Load =
+        CurDAG->getMachineNode(Wind::W_LOAD, DL, LoadVTs, LoadOps);
+    SDValue StoreOps[] = {SDValue(Load, 0), Dst, SDValue(Load, 1)};
+    SDNode *Store =
+        CurDAG->getMachineNode(Wind::W_STORE, DL, MVT::Other, StoreOps);
+    ReplaceUses(SDValue(N, 0), SDValue(Store, 0));
+    CurDAG->RemoveDeadNode(N);
+    return;
+  }
+  case ISD::INLINEASM: {
+    // Wind has no inline assembler; accept an empty template (used as a
+    // compiler barrier, e.g. by picolibc's memset_s) when it has no output
+    // values.  The chain/glue results are bypassed so ordering around the
+    // barrier is preserved.
+    if (N->getNumOperands() < 2)
+      report_fatal_error("Wind: malformed inline asm");
+    const auto *AsmSym = dyn_cast<ExternalSymbolSDNode>(N->getOperand(1));
+    if (!AsmSym || !AsmSym->getSymbol() || *AsmSym->getSymbol() != '\0')
+      report_fatal_error("Wind: non-empty inline asm is not supported");
+    if (N->getNumValues() != 2 || N->getValueType(0) != MVT::Other ||
+        N->getValueType(1) != MVT::Glue)
+      report_fatal_error("Wind: inline asm with outputs is not supported");
+    SDValue InChain = N->getOperand(0);
+    ReplaceUses(SDValue(N, 0), InChain);
+    if (!SDValue(N, 1).use_empty()) {
+      unsigned Last = N->getNumOperands();
+      if (Last > 0 && N->getOperand(Last - 1).getValueType() == MVT::Glue)
+        ReplaceUses(SDValue(N, 1), N->getOperand(Last - 1));
+      else
+        report_fatal_error("Wind: inline asm glue has unexpected uses");
+    }
     CurDAG->RemoveDeadNode(N);
     return;
   }

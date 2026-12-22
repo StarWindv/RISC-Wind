@@ -37,6 +37,10 @@ public:
   EVT getSetCCResultType(const DataLayout &DL, LLVMContext &Context,
                          EVT VT) const override;
 
+  std::pair<unsigned, const TargetRegisterClass *>
+  getRegForInlineAsmConstraint(const TargetRegisterInfo *TRI,
+                               StringRef Constraint, MVT VT) const override;
+
   SDValue LowerOperation(SDValue Op, SelectionDAG &DAG) const override;
 
   bool CanLowerReturn(CallingConv::ID CallConv, MachineFunction &MF,
@@ -65,6 +69,12 @@ private:
                           SmallVectorImpl<SDValue> &InVals) const;
   SDValue LowerLibCall(SDValue Op, SelectionDAG &DAG,
                        RTLIB::Libcall LC) const;
+  SDValue LowerCTLZ(SDValue Op, SelectionDAG &DAG, bool IsZeroUndef) const;
+  SDValue LowerCTTZ(SDValue Op, SelectionDAG &DAG, bool IsZeroUndef) const;
+  SDValue LowerCTPOP(SDValue Op, SelectionDAG &DAG) const;
+  SDValue LowerBSWAP(SDValue Op, SelectionDAG &DAG) const;
+  SDValue LowerRotate(SDValue Op, SelectionDAG &DAG, bool IsRight) const;
+  SDValue LowerFunnelShift(SDValue Op, SelectionDAG &DAG, bool IsLeft) const;
 };
 
 } // namespace llvm

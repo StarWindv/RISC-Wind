@@ -142,6 +142,17 @@ bool asm_write_object(struct Assembler *a, const char *output_path) {
         entry->base_word = fixup->base_word;
         entry->addend = fixup->addend;
     }
+    for (size_t index = 0; index < symbol_count; index++) {
+        if (symbols[index].section_index != OBJECT_SYMBOL_UNDEFINED_SECTION) {
+            continue;
+        }
+        for (size_t weak_index = 0; weak_index < a->weak_import_count; weak_index++) {
+            if (strcmp(symbols[index].name, a->weak_imports[weak_index]) == 0) {
+                symbols[index].flags |= OBJECT_SYMBOL_FLAG_WEAK;
+                break;
+            }
+        }
+    }
 
     uint64_t table_size = (uint64_t)OBJECT_HEADER_SIZE
         + (uint64_t)section_count * OBJECT_SECTION_ENTRY_SIZE

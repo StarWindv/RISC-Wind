@@ -2,6 +2,7 @@
 #include "WindISelLowering.h"
 #include "WindPasses.h"
 #include "WindRegisterInfo.h"
+#include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
@@ -366,8 +367,37 @@ bool WindExpandPseudosPass::runOnMachineFunction(MachineFunction &MF) {
   bool Changed = false;
   for (MachineBasicBlock &MBB : MF) {
     for (auto It = MBB.begin(); It != MBB.end();) {
-      MachineInstr &MI = *It++;
+      auto Cur = It++;
+      MachineInstr &MI = *Cur;
       unsigned Opc = MI.getOpcode();
+      if ((Opc == Wind::P_CALL || Opc == Wind::P_CALLR) &&
+          MI.getOperand(1).getImm() > 0) {
+        unsigned StackCount = (unsigned)MI.getOperand(1).getImm();
+        // Move stack-passed arguments into ordinary frame slots and let the
+        // post-RA call expansion copy them to the outgoing argument area one
+        // at a time.  Keeping the values as call operands would force the
+        // register allocator to keep all of them live in GPRs at the call.
+        SmallVector<int, 8> ArgFrameIndices;
+        for (unsigned I = 0; I < StackCount; ++I) {
+          Register Src = MI.getOperand(2 + I).getReg();
+          int FI = MF.getFrameInfo().CreateStackObject(8, Align(8), false);
+          BuildMI(MBB, Cur, MI.getDebugLoc(), TII.get(Wind::P_STACK_STORE))
+              .addReg(Src)
+              .addFrameIndex(FI);
+          ArgFrameIndices.push_back(FI);
+        }
+        MachineInstrBuilder NewCall =
+            BuildMI(MBB, Cur, MI.getDebugLoc(), TII.get(Opc));
+        NewCall.add(MI.getOperand(0));
+        NewCall.addImm((int64_t)StackCount);
+        for (int FI : ArgFrameIndices)
+          NewCall.addFrameIndex(FI);
+        for (unsigned O = 2 + StackCount; O < MI.getNumOperands(); ++O)
+          NewCall.add(MI.getOperand(O));
+        MI.eraseFromParent();
+        Changed = true;
+        continue;
+      }
       bool Handled = false;
       switch (Opc) {
       case Wind::P_NOT:

@@ -95,6 +95,10 @@ struct Assembler {
     size_t fixup_count;
     size_t fixup_capacity;
 
+    char **weak_imports;
+    size_t weak_import_count;
+    size_t weak_import_capacity;
+
     uint64_t location;
     enum AssemblerSectionKind current_kind;
     uint32_t current_permission;

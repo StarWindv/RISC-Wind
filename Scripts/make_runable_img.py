@@ -1,13 +1,17 @@
 """
-make_runable_img.py <app.img> <bootloader.img> <out-dir>
+make_runable_img.py <app.img> <bootloader.img> <out-dir> [memory_size]
+
+memory_size defaults to 0x100000 (1 MiB) and may use decimal or 0x-prefixed
+syntax.
 """
 import pathlib, struct, sys
 
 app_path, boot_path, out_dir = map(pathlib.Path, sys.argv[1:4])
+memory_size = int(sys.argv[4], 0) if len(sys.argv) > 4 else 0x100000
 out_dir.mkdir(parents=True, exist_ok=True)
 
 cfg = bytearray(2048)
-struct.pack_into("<Q", cfg, 0x000, 0x40000)   # memory_size
+struct.pack_into("<Q", cfg, 0x000, memory_size)   # memory_size
 struct.pack_into("<Q", cfg, 0x008, 0x200)     # reset_vector
 struct.pack_into("<Q", cfg, 0x010, 0x200)     # bootloader_load_address
 boot_path_bytes = str(boot_path).encode("utf-8")

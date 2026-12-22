@@ -514,6 +514,10 @@ void asm_free(struct Assembler *a) {
     free(a->variables);
     free(a->labels);
     free(a->fixups);
+    for (size_t index = 0; index < a->weak_import_count; index++) {
+        free(a->weak_imports[index]);
+    }
+    free(a->weak_imports);
     struct Segment *segment = a->segments_head;
     while (segment != NULL) {
         struct Segment *next = segment->next;

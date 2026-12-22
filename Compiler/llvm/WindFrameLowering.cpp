@@ -6,6 +6,7 @@
 #include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
+#include "llvm/Support/MathExtras.h"
 
 using namespace llvm;
 
@@ -17,7 +18,8 @@ bool WindFrameLowering::hasFP(const MachineFunction &) const { return false; }
 void WindFrameLowering::emitPrologue(MachineFunction &MF,
                                      MachineBasicBlock &MBB) const {
   const MachineFrameInfo &MFI = MF.getFrameInfo();
-  uint64_t StackSize = MFI.getStackSize();
+  uint64_t StackSize = alignTo(MFI.getStackSize(),
+                               getStackAlign().value());
   if (StackSize == 0)
     return;
   const TargetInstrInfo &TII = *STI.getInstrInfo();
@@ -32,7 +34,8 @@ void WindFrameLowering::emitPrologue(MachineFunction &MF,
 void WindFrameLowering::emitEpilogue(MachineFunction &MF,
                                      MachineBasicBlock &MBB) const {
   const MachineFrameInfo &MFI = MF.getFrameInfo();
-  uint64_t StackSize = MFI.getStackSize();
+  uint64_t StackSize = alignTo(MFI.getStackSize(),
+                               getStackAlign().value());
   if (StackSize == 0)
     return;
   const TargetInstrInfo &TII = *STI.getInstrInfo();
@@ -44,4 +47,13 @@ void WindFrameLowering::emitEpilogue(MachineFunction &MF,
       .addReg(Wind::TPR)
       .addImm((int64_t)StackSize)
       .setMIFlag(MachineInstr::FrameDestroy);
+}
+
+StackOffset WindFrameLowering::getFrameIndexReference(
+    const MachineFunction &MF, int FI, Register &FrameReg) const {
+  const MachineFrameInfo &MFI = MF.getFrameInfo();
+  FrameReg = Wind::TPR;
+  int64_t StackSize = (int64_t)alignTo(MFI.getStackSize(),
+                                       getStackAlign().value());
+  return StackOffset::getFixed(MFI.getObjectOffset(FI) + StackSize);
 }

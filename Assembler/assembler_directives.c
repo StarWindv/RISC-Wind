@@ -567,6 +567,53 @@ bool asm_process_directive(struct Assembler *a, char *line) {
         a->location = target;
         return true;
     }
+    if (strncmp(line, "@[weak_import(", 14) == 0) {
+        const char *close_parenthesis = strrchr(line, ')');
+        const char *name_key = strstr(line, "name");
+        if (close_parenthesis == NULL || name_key == NULL) {
+            asm_error(a, "invalid weak_import directive");
+            return false;
+        }
+        const char *equals = strchr(name_key, '=');
+        if (equals == NULL || equals > close_parenthesis) {
+            asm_error(a, "invalid weak_import directive");
+            return false;
+        }
+        const char *value = equals + 1;
+        while (*value == ' ' || *value == '\t') {
+            value++;
+        }
+        char symbol[ASM_NAME_MAX];
+        size_t length = (size_t)(close_parenthesis - value);
+        if (length >= 2 && value[0] == '"' && value[length - 1] == '"') {
+            value++;
+            length -= 2;
+        }
+        if (length == 0 || length >= sizeof(symbol)) {
+            asm_error(a, "invalid weak_import symbol name");
+            return false;
+        }
+        memcpy(symbol, value, length);
+        symbol[length] = '\0';
+        if (a->weak_import_count == a->weak_import_capacity) {
+            size_t capacity = a->weak_import_capacity == 0 ? 8 : a->weak_import_capacity * 2;
+            char **names = realloc(a->weak_imports, capacity * sizeof(char *));
+            if (names == NULL) {
+                asm_error(a, "out of memory");
+                return false;
+            }
+            a->weak_imports = names;
+            a->weak_import_capacity = capacity;
+        }
+        char *copy = malloc(length + 1);
+        if (copy == NULL) {
+            asm_error(a, "out of memory");
+            return false;
+        }
+        memcpy(copy, symbol, length + 1);
+        a->weak_imports[a->weak_import_count++] = copy;
+        return true;
+    }
     if (strncmp(line, "@[byte(", 7) == 0) {
         return asm_process_byte_data(a, line);
     }

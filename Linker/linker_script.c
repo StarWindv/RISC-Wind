@@ -22,6 +22,8 @@ struct ScriptParser {
     int line;
     char *error;
     size_t error_size;
+    bool has_peeked;
+    struct Token peeked;
 };
 
 static void script_error(struct ScriptParser *parser, const char *message) {
@@ -30,7 +32,7 @@ static void script_error(struct ScriptParser *parser, const char *message) {
     }
 }
 
-static bool script_next(struct ScriptParser *parser, struct Token *token) {
+static bool script_next_raw(struct ScriptParser *parser, struct Token *token) {
     memset(token, 0, sizeof(*token));
     for (;;) {
         while (parser->text[parser->position] == ' ' || parser->text[parser->position] == '\t'
@@ -88,6 +90,26 @@ static bool script_next(struct ScriptParser *parser, struct Token *token) {
     return true;
 }
 
+static bool script_peek(struct ScriptParser *parser, struct Token *token) {
+    if (!parser->has_peeked) {
+        if (!script_next_raw(parser, &parser->peeked)) {
+            return false;
+        }
+        parser->has_peeked = true;
+    }
+    *token = parser->peeked;
+    return true;
+}
+
+static bool script_next(struct ScriptParser *parser, struct Token *token) {
+    if (parser->has_peeked) {
+        *token = parser->peeked;
+        parser->has_peeked = false;
+        return true;
+    }
+    return script_next_raw(parser, token);
+}
+
 static bool expect_punct(struct ScriptParser *parser, struct Token *token, char expected) {
     if (!script_next(parser, token) || token->kind != TOKEN_PUNCT || token->punct != expected) {
         script_error(parser, "unexpected token in linker script");
@@ -127,6 +149,157 @@ static bool add_pattern(
         section->patterns_tail->next = node;
     }
     section->patterns_tail = node;
+    return true;
+}
+
+static void free_expr(struct LinkerExpr *expr) {
+    if (expr == NULL) {
+        return;
+    }
+    free_expr(expr->left);
+    free_expr(expr->right);
+    free(expr);
+}
+
+static struct LinkerExpr *new_expr(struct ScriptParser *parser, enum LinkerExprKind kind) {
+    struct LinkerExpr *expr = calloc(1, sizeof(*expr));
+    if (expr == NULL) {
+        script_error(parser, "out of memory");
+        return NULL;
+    }
+    expr->kind = kind;
+    return expr;
+}
+
+static struct LinkerExpr *parse_expr(struct ScriptParser *parser);
+
+static struct LinkerExpr *parse_primary_expr(struct ScriptParser *parser) {
+    struct Token token;
+    if (!script_next(parser, &token)) {
+        return NULL;
+    }
+    if (token.kind == TOKEN_PUNCT && token.punct == '(') {
+        struct LinkerExpr *inner = parse_expr(parser);
+        if (inner == NULL) {
+            return NULL;
+        }
+        if (!expect_punct(parser, &token, ')')) {
+            free_expr(inner);
+            return NULL;
+        }
+        return inner;
+    }
+    if (token.kind != TOKEN_WORD) {
+        script_error(parser, "expected expression");
+        return NULL;
+    }
+    if (strcmp(token.text, ".") == 0) {
+        return new_expr(parser, LINKER_EXPR_DOT);
+    }
+    bool is_addr = strcmp(token.text, "ADDR") == 0;
+    bool is_size = strcmp(token.text, "SIZEOF") == 0;
+    if (is_addr || is_size) {
+        struct Token section;
+        if (!expect_punct(parser, &token, '(')
+            || !script_next(parser, &section)
+            || section.kind != TOKEN_WORD
+            || strlen(section.text) >= LINKER_NAME_MAX
+            || !expect_punct(parser, &token, ')')) {
+            if (parser->error == NULL || parser->error[0] == '\0') {
+                script_error(parser, "invalid section expression");
+            }
+            return NULL;
+        }
+        struct LinkerExpr *expr = new_expr(parser, is_addr ? LINKER_EXPR_ADDR : LINKER_EXPR_SIZE);
+        if (expr != NULL) {
+            snprintf(expr->section, sizeof(expr->section), "%s", section.text);
+        }
+        return expr;
+    }
+    uint64_t value = 0;
+    if (!parse_number(token.text, &value)) {
+        script_error(parser, "invalid number in expression");
+        return NULL;
+    }
+    struct LinkerExpr *expr = new_expr(parser, LINKER_EXPR_NUMBER);
+    if (expr != NULL) {
+        expr->number = value;
+    }
+    return expr;
+}
+
+static struct LinkerExpr *parse_expr(struct ScriptParser *parser) {
+    struct LinkerExpr *left = parse_primary_expr(parser);
+    if (left == NULL) {
+        return NULL;
+    }
+    for (;;) {
+        struct Token op;
+        if (!script_peek(parser, &op)) {
+            break;
+        }
+        bool is_add = op.kind == TOKEN_WORD && strcmp(op.text, "+") == 0;
+        bool is_sub = op.kind == TOKEN_WORD && strcmp(op.text, "-") == 0;
+        if (!is_add && !is_sub) {
+            break;
+        }
+        script_next(parser, &op);
+        struct LinkerExpr *right = parse_primary_expr(parser);
+        if (right == NULL) {
+            free_expr(left);
+            return NULL;
+        }
+        struct LinkerExpr *combined = new_expr(parser, is_add ? LINKER_EXPR_ADD : LINKER_EXPR_SUB);
+        if (combined == NULL) {
+            free_expr(left);
+            free_expr(right);
+            return NULL;
+        }
+        combined->left = left;
+        combined->right = right;
+        left = combined;
+    }
+    return left;
+}
+
+static bool parse_assignment(
+    struct ScriptParser *parser,
+    struct LinkerScript *script,
+    const char *name
+) {
+    struct Token token;
+    if (strlen(name) >= LINKER_NAME_MAX) {
+        script_error(parser, "symbol name is too long");
+        return false;
+    }
+    if (!script_next(parser, &token) || token.kind != TOKEN_WORD || strcmp(token.text, "=") != 0) {
+        script_error(parser, "expected '=' in symbol assignment");
+        return false;
+    }
+    struct LinkerExpr *expr = parse_expr(parser);
+    if (expr == NULL) {
+        return false;
+    }
+    if (!script_next(parser, &token) || token.kind != TOKEN_PUNCT || token.punct != ';') {
+        script_error(parser, "expected ';' after symbol assignment");
+        free_expr(expr);
+        return false;
+    }
+    struct LinkerSymbol *symbol = calloc(1, sizeof(*symbol));
+    if (symbol == NULL) {
+        script_error(parser, "out of memory");
+        free_expr(expr);
+        return false;
+    }
+    snprintf(symbol->name, sizeof(symbol->name), "%s", name);
+    symbol->expr = expr;
+    symbol->dot_anchor = script->section_count;
+    if (script->symbols_tail == NULL) {
+        script->symbols_head = symbol;
+    } else {
+        script->symbols_tail->next = symbol;
+    }
+    script->symbols_tail = symbol;
     return true;
 }
 
@@ -219,6 +392,20 @@ bool linker_script_load(const char *path, struct LinkerScript *script, char *err
                     success = false;
                     break;
                 }
+                {
+                    struct Token next;
+                    if (!script_peek(&parser, &next)) {
+                        success = false;
+                        break;
+                    }
+                    if (next.kind == TOKEN_WORD && strcmp(next.text, "=") == 0) {
+                        if (!parse_assignment(&parser, script, token.text)) {
+                            success = false;
+                            break;
+                        }
+                        continue;
+                    }
+                }
                 struct LinkerOutputSection *section = calloc(1, sizeof(struct LinkerOutputSection));
                 if (section == NULL) {
                     script_error(&parser, "out of memory");
@@ -232,24 +419,33 @@ bool linker_script_load(const char *path, struct LinkerScript *script, char *err
                     script->sections_tail->next = section;
                 }
                 script->sections_tail = section;
-                if (!script_next(&parser, &token)) {
-                    success = false;
-                    break;
-                }
-                if (token.kind != TOKEN_WORD || !parse_number(token.text, &section->address)) {
-                    script_error(&parser, "output section requires a numeric address");
-                    success = false;
-                    break;
-                }
+                script->section_count++;
                 if (!script_next(&parser, &token)) {
                     success = false;
                     break;
                 }
                 if (token.kind == TOKEN_PUNCT && token.punct == ':') {
+                    section->auto_address = true;
                     if (!script_next(&parser, &token)) {
                         success = false;
                         break;
                     }
+                } else if (token.kind == TOKEN_WORD && parse_number(token.text, &section->address)) {
+                    section->auto_address = false;
+                    if (!script_next(&parser, &token)) {
+                        success = false;
+                        break;
+                    }
+                    if (token.kind == TOKEN_PUNCT && token.punct == ':') {
+                        if (!script_next(&parser, &token)) {
+                            success = false;
+                            break;
+                        }
+                    }
+                } else {
+                    script_error(&parser, "output section requires a numeric address or ':'");
+                    success = false;
+                    break;
                 }
                 if (token.kind != TOKEN_PUNCT || token.punct != '{') {
                     script_error(&parser, "expected '{' after output section header");
@@ -316,6 +512,17 @@ bool linker_script_load(const char *path, struct LinkerScript *script, char *err
             }
             continue;
         }
+        if (token.kind == TOKEN_WORD) {
+            struct Token next;
+            if (script_peek(&parser, &next)
+                && next.kind == TOKEN_WORD
+                && strcmp(next.text, "=") == 0) {
+                if (!parse_assignment(&parser, script, token.text)) {
+                    success = false;
+                }
+                continue;
+            }
+        }
         script_error(&parser, "unknown linker script directive");
         success = false;
     }
@@ -342,6 +549,13 @@ void linker_script_free(struct LinkerScript *script) {
         free(section);
         section = next_section;
     }
+    struct LinkerSymbol *symbol = script->symbols_head;
+    while (symbol != NULL) {
+        struct LinkerSymbol *next_symbol = symbol->next;
+        free_expr(symbol->expr);
+        free(symbol);
+        symbol = next_symbol;
+    }
     memset(script, 0, sizeof(*script));
 }
 
@@ -359,4 +573,66 @@ bool linker_pattern_match(const char *pattern, const char *name) {
         return false;
     }
     return linker_pattern_match(pattern + 1, name + 1);
+}
+
+static bool eval_expr_rec(
+    const struct LinkerExpr *expr,
+    LinkerSectionLookupFn lookup,
+    void *context,
+    uint64_t dot,
+    uint64_t *value_out
+) {
+    if (expr == NULL) {
+        return false;
+    }
+    switch (expr->kind) {
+    case LINKER_EXPR_NUMBER:
+        *value_out = expr->number;
+        return true;
+    case LINKER_EXPR_DOT:
+        *value_out = dot;
+        return true;
+    case LINKER_EXPR_ADDR:
+    case LINKER_EXPR_SIZE: {
+        uint64_t address = 0;
+        uint64_t size = 0;
+        if (!lookup(context, expr->section, &address, &size)) {
+            return false;
+        }
+        *value_out = expr->kind == LINKER_EXPR_ADDR ? address : size;
+        return true;
+    }
+    case LINKER_EXPR_ADD:
+    case LINKER_EXPR_SUB: {
+        uint64_t left = 0;
+        uint64_t right = 0;
+        if (!eval_expr_rec(expr->left, lookup, context, dot, &left)
+            || !eval_expr_rec(expr->right, lookup, context, dot, &right)) {
+            return false;
+        }
+        if (expr->kind == LINKER_EXPR_ADD) {
+            *value_out = left + right;
+            return true;
+        }
+        if (left < right) {
+            return false;
+        }
+        *value_out = left - right;
+        return true;
+    }
+    }
+    return false;
+}
+
+bool linker_script_eval_expr(
+    const struct LinkerExpr *expr,
+    LinkerSectionLookupFn lookup,
+    void *context,
+    uint64_t dot,
+    uint64_t *value_out
+) {
+    if (expr == NULL || lookup == NULL || value_out == NULL) {
+        return false;
+    }
+    return eval_expr_rec(expr, lookup, context, dot, value_out);
 }

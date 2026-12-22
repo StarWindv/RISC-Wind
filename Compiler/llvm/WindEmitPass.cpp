@@ -14,12 +14,14 @@
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Function.h"
+#include "llvm/IR/GlobalAlias.h"
 #include "llvm/IR/GlobalValue.h"
 #include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -32,6 +34,7 @@ class WindEmitPass : public MachineFunctionPass {
   uint64_t StackTop;
   bool HeaderWritten = false;
   unsigned LastFunctionNumber = UINT32_MAX;
+  std::map<std::string, std::vector<std::string>> AliasesByTarget;
 
 public:
   static char ID;
@@ -79,11 +82,41 @@ static std::string sanitizeSymbol(StringRef Name) {
   return Result;
 }
 
-bool WindEmitPass::doInitialization(Module &) {
+static const GlobalValue *resolveGlobalPointer(const Constant *C,
+                                               const DataLayout &DL,
+                                               int64_t &Addend);
+
+bool WindEmitPass::doInitialization(Module &M) {
   if (!HeaderWritten) {
     Out << "@[code]\n\n";
     HeaderWritten = true;
   }
+  const DataLayout &DL = M.getDataLayout();
+  for (GlobalAlias &GA : M.aliases()) {
+    if (GA.hasLocalLinkage())
+      continue;
+    const Constant *Target = GA.getAliasee();
+    while (const auto *Alias = dyn_cast_or_null<GlobalAlias>(Target))
+      Target = Alias->getAliasee();
+    int64_t Offset = 0;
+    const GlobalValue *GV = resolveGlobalPointer(Target, DL, Offset);
+    if (!GV || Offset != 0 || GV->isDeclaration())
+      continue;
+    AliasesByTarget[sanitizeSymbol(GV->getName())].push_back(
+        sanitizeSymbol(GA.getName()));
+  }
+  auto emitWeakImport = [&](const GlobalValue &GV) {
+    if (!GV.isDeclaration() || !GV.hasExternalWeakLinkage())
+      return;
+    std::string Name = sanitizeSymbol(GV.getName());
+    if (Name.empty())
+      return;
+    Out << "@[weak_import(name=\"" << Name << "\")]\n";
+  };
+  for (const Function &F : M)
+    emitWeakImport(F);
+  for (const GlobalVariable &GV : M.globals())
+    emitWeakImport(GV);
   return false;
 }
 
@@ -434,7 +467,14 @@ bool WindEmitPass::doFinalization(Module &M) {
       }
       if (!GV->hasLocalLinkage())
         Out << "@[export]\n";
-      Out << sanitizeSymbol(GV->getName()) << ":\n";
+      std::string SymbolName = sanitizeSymbol(GV->getName());
+      Out << SymbolName << ":\n";
+      auto AliasIt = AliasesByTarget.find(SymbolName);
+      if (AliasIt != AliasesByTarget.end()) {
+        for (const std::string &AliasName : AliasIt->second) {
+          Out << "@[export]\n" << AliasName << ":\n";
+        }
+      }
       uint64_t Size = DL.getTypeAllocSize(GV->getValueType());
       if (ReserveOnly) {
         emitZeroBytes(Out, Size);
@@ -488,9 +528,6 @@ void WindEmitPass::expandOnePseudo(MachineBasicBlock &MBB,
   if (Opc == Wind::P_CALL || Opc == Wind::P_CALLR) {
     bool IsIndirect = Opc == Wind::P_CALLR;
     unsigned StackCount = (unsigned)MI.getOperand(1).getImm();
-    SmallVector<Register, 8> StackArgRegs;
-    for (unsigned I = 0; I < StackCount; ++I)
-      StackArgRegs.push_back(MI.getOperand(2 + I).getReg());
     uint64_t AllocSize = 0;
     if (StackCount > 0) {
       AllocSize = ((uint64_t)StackCount * 8ULL + 15ULL) & ~15ULL;
@@ -498,15 +535,31 @@ void WindEmitPass::expandOnePseudo(MachineBasicBlock &MBB,
           .addReg(Wind::TPR)
           .addImm((int64_t)AllocSize);
       for (unsigned I = 0; I < StackCount; ++I) {
-        int64_t Offset = (int64_t)I * 8;
+        int FI = MI.getOperand(2 + I).getIndex();
+        Register FrameReg;
+        StackOffset Off = TFI->getFrameIndexReference(MF, FI, FrameReg);
+        int64_t SrcOff = Off.getFixed() + (int64_t)AllocSize;
         BuildMI(MBB, It, DL, TII.get(Wind::W_COPY), Wind::FPR)
-            .addReg(Wind::TPR);
-        if (Offset > 0)
+            .addReg(FrameReg);
+        if (SrcOff > 0)
           BuildMI(MBB, It, DL, TII.get(Wind::W_ADDI), Wind::FPR)
               .addReg(Wind::FPR)
-              .addImm(Offset);
+              .addImm(SrcOff);
+        else if (SrcOff < 0)
+          BuildMI(MBB, It, DL, TII.get(Wind::W_SUBRI), Wind::FPR)
+              .addReg(Wind::FPR)
+              .addImm(-SrcOff);
+        // LR is reserved and not needed until the call target is set up.
+        BuildMI(MBB, It, DL, TII.get(Wind::W_LOAD), Wind::LR)
+            .addReg(Wind::FPR);
+        BuildMI(MBB, It, DL, TII.get(Wind::W_COPY), Wind::FPR)
+            .addReg(Wind::TPR);
+        if (I > 0)
+          BuildMI(MBB, It, DL, TII.get(Wind::W_ADDI), Wind::FPR)
+              .addReg(Wind::FPR)
+              .addImm((int64_t)I * 8);
         BuildMI(MBB, It, DL, TII.get(Wind::W_STORE))
-            .addReg(StackArgRegs[I])
+            .addReg(Wind::LR)
             .addReg(Wind::FPR);
       }
     }
@@ -839,6 +892,12 @@ void WindEmitPass::printFunction(MachineFunction &MF) {
   if (!F.hasLocalLinkage())
     Out << "@[export]\n";
   Out << Name << ":\n";
+  auto AliasIt = AliasesByTarget.find(Name);
+  if (AliasIt != AliasesByTarget.end()) {
+    for (const std::string &AliasName : AliasIt->second) {
+      Out << "@[export]\n" << AliasName << ":\n";
+    }
+  }
 
   for (MachineBasicBlock &MBB : MF) {
     if (&MBB != &MF.front()) {

@@ -9,9 +9,22 @@
 #include "llvm/CodeGen/SelectionDAG.h"
 #include "llvm/IR/Function.h"
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
+
 using namespace llvm;
+
+static unsigned windArgAlignment(EVT ArgVT, const ISD::ArgFlagsTy &Flags) {
+  uint64_t Align = std::max<uint64_t>(8, Flags.getNonZeroOrigAlign().value());
+  if (ArgVT.isSimple()) {
+    uint64_t Size = ArgVT.getStoreSize().getFixedValue();
+    if (Size > Align)
+      Align = Size;
+  }
+  return (unsigned)Align;
+}
 
 static bool CC_Wind(unsigned ValNo, MVT ValVT, MVT LocVT,
                     CCValAssign::LocInfo LocInfo, ISD::ArgFlagsTy ArgFlags,
@@ -67,13 +80,17 @@ WindTargetLowering::WindTargetLowering(const WindTargetMachine &TM,
   setOperationAction(ISD::SELECT, MVT::i64, Custom);
   setOperationAction(ISD::SELECT_CC, MVT::i64, Custom);
   setOperationAction(ISD::BR_CC, MVT::i64, Custom);
-  setOperationAction(ISD::SIGN_EXTEND_INREG, MVT::i8, Custom);
-  setOperationAction(ISD::SIGN_EXTEND_INREG, MVT::i16, Custom);
-  setOperationAction(ISD::SIGN_EXTEND_INREG, MVT::i32, Custom);
-  setOperationAction(ISD::CTPOP, MVT::i64, Expand);
-  setOperationAction(ISD::CTLZ, MVT::i64, Expand);
-  setOperationAction(ISD::CTTZ, MVT::i64, Expand);
-  setOperationAction(ISD::BSWAP, MVT::i64, Expand);
+  setOperationAction(ISD::SIGN_EXTEND_INREG, MVT::i64, Custom);
+  setOperationAction(ISD::CTPOP, MVT::i64, Custom);
+  setOperationAction(ISD::CTLZ, MVT::i64, Custom);
+  setOperationAction(ISD::CTLZ_ZERO_UNDEF, MVT::i64, Custom);
+  setOperationAction(ISD::CTTZ, MVT::i64, Custom);
+  setOperationAction(ISD::CTTZ_ZERO_UNDEF, MVT::i64, Custom);
+  setOperationAction(ISD::BSWAP, MVT::i64, Custom);
+  setOperationAction(ISD::ROTL, MVT::i64, Custom);
+  setOperationAction(ISD::ROTR, MVT::i64, Custom);
+  setOperationAction(ISD::FSHL, MVT::i64, Custom);
+  setOperationAction(ISD::FSHR, MVT::i64, Custom);
   setOperationAction(ISD::GlobalAddress, MVT::i64, Custom);
   setOperationAction(ISD::BlockAddress, MVT::i64, Custom);
 
@@ -114,6 +131,14 @@ EVT WindTargetLowering::getSetCCResultType(const DataLayout &, LLVMContext &,
   return MVT::i64;
 }
 
+std::pair<unsigned, const TargetRegisterClass *>
+WindTargetLowering::getRegForInlineAsmConstraint(
+    const TargetRegisterInfo *TRI, StringRef Constraint, MVT VT) const {
+  if (Constraint == "r" || Constraint == "g")
+    return {0, &Wind::GPRRegClass};
+  return std::make_pair(0U, (const TargetRegisterClass *)nullptr);
+}
+
 SDValue WindTargetLowering::LowerLibCall(SDValue Op, SelectionDAG &DAG,
                                          RTLIB::Libcall LC) const {
   SDLoc DL(Op);
@@ -139,6 +164,163 @@ SDValue WindTargetLowering::LowerLibCall(SDValue Op, SelectionDAG &DAG,
       .setLibCallee(getLibcallCallingConv(LC), Ty, Callee, std::move(Args));
   std::pair<SDValue, SDValue> CallInfo = LowerCallTo(CLI);
   return CallInfo.first;
+}
+
+// The generic SelectionDAG expansion of bit-counting nodes relies on
+// ConstantPool and floating-point nodes that Wind does not support.  Build
+// straight-line integer DAGs instead; all operations used here lower to Wind
+// instructions.
+SDValue WindTargetLowering::LowerCTLZ(SDValue Op, SelectionDAG &DAG,
+                                       bool IsZeroUndef) const {
+  SDLoc DL(Op);
+  EVT VT = Op.getValueType();
+  SDValue Orig = Op.getOperand(0);
+  SDValue X = Orig;
+  SDValue N = DAG.getConstant(0, DL, VT);
+  const uint64_t Masks[] = {0xFFFFFFFF00000000ULL, 0xFFFF000000000000ULL,
+                            0xFF00000000000000ULL, 0xF000000000000000ULL,
+                            0xC000000000000000ULL, 0x8000000000000000ULL};
+  const unsigned Shifts[] = {32, 16, 8, 4, 2, 1};
+  for (unsigned I = 0; I < 6; ++I) {
+    SDValue Mask = DAG.getConstant(Masks[I], DL, VT);
+    SDValue And = DAG.getNode(ISD::AND, DL, VT, X, Mask);
+    SDValue Zero = DAG.getConstant(0, DL, VT);
+    SDValue IsZero = DAG.getSetCC(DL, MVT::i64, And, Zero, ISD::SETEQ);
+    SDValue ShiftAmt = DAG.getConstant(Shifts[I], DL, VT);
+    SDValue Shifted = DAG.getNode(ISD::SHL, DL, VT, X, ShiftAmt);
+    X = DAG.getSelect(DL, VT, IsZero, Shifted, X);
+    SDValue NewN = DAG.getNode(ISD::ADD, DL, VT, N, ShiftAmt);
+    N = DAG.getSelect(DL, VT, IsZero, NewN, N);
+  }
+  if (!IsZeroUndef) {
+    SDValue Zero = DAG.getConstant(0, DL, VT);
+    SDValue IsZero = DAG.getSetCC(DL, MVT::i64, Orig, Zero, ISD::SETEQ);
+    SDValue Width = DAG.getConstant(VT.getSizeInBits(), DL, VT);
+    N = DAG.getSelect(DL, VT, IsZero, Width, N);
+  }
+  return N;
+}
+
+SDValue WindTargetLowering::LowerCTTZ(SDValue Op, SelectionDAG &DAG,
+                                       bool IsZeroUndef) const {
+  SDLoc DL(Op);
+  EVT VT = Op.getValueType();
+  SDValue Orig = Op.getOperand(0);
+  SDValue X = Orig;
+  SDValue N = DAG.getConstant(0, DL, VT);
+  const uint64_t Masks[] = {0x00000000FFFFFFFFULL, 0x000000000000FFFFULL,
+                            0x00000000000000FFULL, 0x000000000000000FULL,
+                            0x0000000000000003ULL, 0x0000000000000001ULL};
+  const unsigned Shifts[] = {32, 16, 8, 4, 2, 1};
+  for (unsigned I = 0; I < 6; ++I) {
+    SDValue Mask = DAG.getConstant(Masks[I], DL, VT);
+    SDValue And = DAG.getNode(ISD::AND, DL, VT, X, Mask);
+    SDValue Zero = DAG.getConstant(0, DL, VT);
+    SDValue IsZero = DAG.getSetCC(DL, MVT::i64, And, Zero, ISD::SETEQ);
+    SDValue ShiftAmt = DAG.getConstant(Shifts[I], DL, VT);
+    SDValue Shifted = DAG.getNode(ISD::SRL, DL, VT, X, ShiftAmt);
+    X = DAG.getSelect(DL, VT, IsZero, Shifted, X);
+    SDValue NewN = DAG.getNode(ISD::ADD, DL, VT, N, ShiftAmt);
+    N = DAG.getSelect(DL, VT, IsZero, NewN, N);
+  }
+  if (!IsZeroUndef) {
+    SDValue Zero = DAG.getConstant(0, DL, VT);
+    SDValue IsZero = DAG.getSetCC(DL, MVT::i64, Orig, Zero, ISD::SETEQ);
+    SDValue Width = DAG.getConstant(VT.getSizeInBits(), DL, VT);
+    N = DAG.getSelect(DL, VT, IsZero, Width, N);
+  }
+  return N;
+}
+
+SDValue WindTargetLowering::LowerCTPOP(SDValue Op, SelectionDAG &DAG) const {
+  SDLoc DL(Op);
+  EVT VT = Op.getValueType();
+  SDValue X = Op.getOperand(0);
+  auto shr = [&](SDValue V, unsigned Amt) {
+    return DAG.getNode(ISD::SRL, DL, VT, V, DAG.getConstant(Amt, DL, VT));
+  };
+  auto mask = [&](SDValue V, uint64_t M) {
+    return DAG.getNode(ISD::AND, DL, VT, V, DAG.getConstant(M, DL, VT));
+  };
+  // SWAR population count.
+  SDValue T = mask(shr(X, 1), 0x5555555555555555ULL);
+  X = DAG.getNode(ISD::SUB, DL, VT, X, T);
+  T = mask(shr(X, 2), 0x3333333333333333ULL);
+  X = DAG.getNode(ISD::ADD, DL, VT, mask(X, 0x3333333333333333ULL), T);
+  X = mask(DAG.getNode(ISD::ADD, DL, VT, X, shr(X, 4)),
+           0x0F0F0F0F0F0F0F0FULL);
+  X = DAG.getNode(ISD::ADD, DL, VT, X, shr(X, 8));
+  X = DAG.getNode(ISD::ADD, DL, VT, X, shr(X, 16));
+  X = DAG.getNode(ISD::ADD, DL, VT, X, shr(X, 32));
+  return mask(X, 0x000000000000007FULL);
+}
+
+SDValue WindTargetLowering::LowerBSWAP(SDValue Op, SelectionDAG &DAG) const {
+  SDLoc DL(Op);
+  EVT VT = Op.getValueType();
+  SDValue X = Op.getOperand(0);
+  auto shr = [&](SDValue V, unsigned Amt) {
+    return DAG.getNode(ISD::SRL, DL, VT, V, DAG.getConstant(Amt, DL, VT));
+  };
+  auto shl = [&](SDValue V, unsigned Amt) {
+    return DAG.getNode(ISD::SHL, DL, VT, V, DAG.getConstant(Amt, DL, VT));
+  };
+  auto mask = [&](SDValue V, uint64_t M) {
+    return DAG.getNode(ISD::AND, DL, VT, V, DAG.getConstant(M, DL, VT));
+  };
+  auto swap = [&](SDValue V, uint64_t M, unsigned Shift) {
+    SDValue Lo = shl(mask(V, M), Shift);
+    SDValue Hi = mask(shr(V, Shift), M);
+    return DAG.getNode(ISD::OR, DL, VT, Lo, Hi);
+  };
+  X = swap(X, 0x00FF00FF00FF00FFULL, 8);
+  X = swap(X, 0x0000FFFF0000FFFFULL, 16);
+  X = swap(X, 0x00000000FFFFFFFFULL, 32);
+  return X;
+}
+
+SDValue WindTargetLowering::LowerRotate(SDValue Op, SelectionDAG &DAG,
+                                         bool IsRight) const {
+  SDLoc DL(Op);
+  EVT VT = Op.getValueType();
+  unsigned Bits = VT.getSizeInBits();
+  SDValue X = Op.getOperand(0);
+  SDValue Amt = DAG.getNode(ISD::AND, DL, VT, Op.getOperand(1),
+                            DAG.getConstant(Bits - 1, DL, VT));
+  SDValue Inv = DAG.getNode(ISD::AND, DL, VT,
+                            DAG.getNode(ISD::SUB, DL, VT,
+                                        DAG.getConstant(Bits, DL, VT), Amt),
+                            DAG.getConstant(Bits - 1, DL, VT));
+  SDValue Left = DAG.getNode(ISD::SHL, DL, VT, X, Amt);
+  SDValue Right = DAG.getNode(ISD::SRL, DL, VT, X, Inv);
+  if (IsRight) {
+    Left = DAG.getNode(ISD::SRL, DL, VT, X, Amt);
+    Right = DAG.getNode(ISD::SHL, DL, VT, X, Inv);
+  }
+  return DAG.getNode(ISD::OR, DL, VT, Left, Right);
+}
+
+SDValue WindTargetLowering::LowerFunnelShift(SDValue Op, SelectionDAG &DAG,
+                                             bool IsLeft) const {
+  SDLoc DL(Op);
+  EVT VT = Op.getValueType();
+  unsigned Bits = VT.getSizeInBits();
+  SDValue A = Op.getOperand(0);
+  SDValue B = Op.getOperand(1);
+  SDValue Amt = DAG.getNode(ISD::AND, DL, VT, Op.getOperand(2),
+                            DAG.getConstant(Bits - 1, DL, VT));
+  SDValue Inv = DAG.getNode(ISD::AND, DL, VT,
+                            DAG.getNode(ISD::SUB, DL, VT,
+                                        DAG.getConstant(Bits, DL, VT), Amt),
+                            DAG.getConstant(Bits - 1, DL, VT));
+  SDValue Left = DAG.getNode(ISD::SHL, DL, VT, A, Amt);
+  SDValue Right = DAG.getNode(ISD::SRL, DL, VT, B, Inv);
+  if (!IsLeft) {
+    // fshr(X, Y, Z) = (X << (BW - Z)) | (Y >> Z)
+    Left = DAG.getNode(ISD::SHL, DL, VT, A, Inv);
+    Right = DAG.getNode(ISD::SRL, DL, VT, B, Amt);
+  }
+  return DAG.getNode(ISD::OR, DL, VT, Left, Right);
 }
 
 SDValue WindTargetLowering::LowerOperation(SDValue Op, SelectionDAG &DAG) const {
@@ -197,6 +379,26 @@ SDValue WindTargetLowering::LowerOperation(SDValue Op, SelectionDAG &DAG) const 
                      DAG.getTargetConstant(Width, DL, MVT::i64)};
     return DAG.getNode(WindISD::SEXT, DL, Op.getValueType(), Ops);
   }
+  case ISD::CTLZ:
+    return LowerCTLZ(Op, DAG, /*IsZeroUndef=*/false);
+  case ISD::CTLZ_ZERO_UNDEF:
+    return LowerCTLZ(Op, DAG, /*IsZeroUndef=*/true);
+  case ISD::CTTZ:
+    return LowerCTTZ(Op, DAG, /*IsZeroUndef=*/false);
+  case ISD::CTTZ_ZERO_UNDEF:
+    return LowerCTTZ(Op, DAG, /*IsZeroUndef=*/true);
+  case ISD::CTPOP:
+    return LowerCTPOP(Op, DAG);
+  case ISD::BSWAP:
+    return LowerBSWAP(Op, DAG);
+  case ISD::ROTL:
+    return LowerRotate(Op, DAG, /*IsRight=*/false);
+  case ISD::ROTR:
+    return LowerRotate(Op, DAG, /*IsRight=*/true);
+  case ISD::FSHL:
+    return LowerFunnelShift(Op, DAG, /*IsLeft=*/true);
+  case ISD::FSHR:
+    return LowerFunnelShift(Op, DAG, /*IsLeft=*/false);
   case ISD::SIGN_EXTEND:
   case ISD::ZERO_EXTEND:
   case ISD::ANY_EXTEND: {
@@ -246,6 +448,46 @@ SDValue WindTargetLowering::LowerFormalArguments(
     const SmallVectorImpl<ISD::InputArg> &Ins, const SDLoc &dl,
     SelectionDAG &DAG, SmallVectorImpl<SDValue> &InVals) const {
   MachineFunction &MF = DAG.getMachineFunction();
+  if (isVarArg) {
+    MachineFrameInfo &MFI = MF.getFrameInfo();
+    SmallVector<unsigned, 8> OrigAligns;
+    for (unsigned I = 0; I < Ins.size(); ++I) {
+      if (!Ins[I].isOrigArg())
+        continue;
+      unsigned Orig = Ins[I].getOrigArgIndex();
+      if (OrigAligns.size() <= Orig)
+        OrigAligns.resize(Orig + 1, 8);
+      OrigAligns[Orig] = std::max(
+          OrigAligns[Orig], windArgAlignment(Ins[I].ArgVT, Ins[I].Flags));
+    }
+    unsigned CurBytes = 0;
+    unsigned LastOrig = UINT32_MAX;
+    for (unsigned I = 0; I < Ins.size(); ++I) {
+      if (Ins[I].isOrigArg()) {
+        unsigned Orig = Ins[I].getOrigArgIndex();
+        if (Orig != LastOrig) {
+          CurBytes = (unsigned)alignTo((uint64_t)CurBytes, OrigAligns[Orig]);
+          LastOrig = Orig;
+        }
+      }
+      EVT ValVT = Ins[I].ArgVT;
+      if (ValVT.isSimple() && ValVT.getSimpleVT().getSizeInBits() < 64)
+        ValVT = MVT::i64;
+      int FI = MFI.CreateFixedObject(8, (int64_t)CurBytes, true);
+      SDValue FIN = DAG.getFrameIndex(FI, getPointerTy(DAG.getDataLayout()));
+      SDValue Load = DAG.getLoad(MVT::i64, dl, Chain, FIN,
+                                 MachinePointerInfo::getFixedStack(MF, FI),
+                                 Align(8));
+      Chain = Load.getValue(1);
+      SDValue Val = Load;
+      EVT OrigVT = Ins[I].ArgVT;
+      if (OrigVT != MVT::i64)
+        Val = DAG.getNode(ISD::TRUNCATE, dl, OrigVT.getSimpleVT(), Val);
+      InVals.push_back(Val);
+      CurBytes += 8;
+    }
+    return Chain;
+  }
   SmallVector<CCValAssign, 16> ArgLocs;
   CCState CCInfo(CallConv, isVarArg, MF, ArgLocs, *DAG.getContext());
   CCInfo.AnalyzeFormalArguments(Ins, CC_Wind);
@@ -305,6 +547,19 @@ SDValue WindTargetLowering::LowerCall(CallLoweringInfo &CLI,
   SmallVector<std::pair<MCPhysReg, SDValue>, 8> RegsToPass;
   SmallVector<std::pair<SDValue, int64_t>, 4> StackArgs;
   unsigned StackSlots = 0;
+  SmallVector<unsigned, 8> OutOrigAligns;
+  if (IsVarArg) {
+    for (const ISD::OutputArg &OA : CLI.Outs) {
+      if (OA.OrigArgIndex == UINT32_MAX)
+        continue;
+      if (OutOrigAligns.size() <= OA.OrigArgIndex)
+        OutOrigAligns.resize(OA.OrigArgIndex + 1, 8);
+      OutOrigAligns[OA.OrigArgIndex] = std::max(
+          OutOrigAligns[OA.OrigArgIndex],
+          windArgAlignment(OA.ArgVT, OA.Flags));
+    }
+  }
+  unsigned LastOrig = UINT32_MAX;
   for (unsigned I = 0; I < ArgLocs.size(); ++I) {
     CCValAssign &VA = ArgLocs[I];
     SDValue Arg = CLI.OutVals[I];
@@ -314,7 +569,23 @@ SDValue WindTargetLowering::LowerCall(CallLoweringInfo &CLI,
       else
         Arg = DAG.getNode(ISD::TRUNCATE, DL, VA.getLocVT(), Arg);
     }
-    if (VA.isRegLoc()) {
+    if (IsVarArg) {
+      unsigned Orig = CLI.Outs[I].OrigArgIndex;
+      if (Orig != UINT32_MAX && Orig != LastOrig) {
+        unsigned Align = Orig < OutOrigAligns.size() ? OutOrigAligns[Orig] : 8;
+        unsigned CurBytes = StackSlots * 8;
+        unsigned Aligned = (unsigned)alignTo((uint64_t)CurBytes, Align);
+        while (CurBytes < Aligned) {
+          StackArgs.push_back(std::make_pair(
+              DAG.getConstant(0, DL, MVT::i64), (int64_t)StackSlots * 8));
+          StackSlots++;
+          CurBytes += 8;
+        }
+        LastOrig = Orig;
+      }
+      StackArgs.push_back(std::make_pair(Arg, (int64_t)StackSlots * 8));
+      StackSlots++;
+    } else if (VA.isRegLoc()) {
       RegsToPass.push_back(std::make_pair((MCPhysReg)VA.getLocReg(), Arg));
     } else if (VA.isMemLoc()) {
       StackArgs.push_back(std::make_pair(Arg, VA.getLocMemOffset()));

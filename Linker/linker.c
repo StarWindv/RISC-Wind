@@ -1,4 +1,5 @@
 #include "./linker.h"
+#include "./linker_archive.h"
 #include "./linker_script.h"
 #include "../CPU/inst.h"
 #include "../Image/image_format.h"
@@ -69,6 +70,7 @@ struct Linker {
     size_t error_size;
     struct InputObject *objects;
     size_t object_count;
+    size_t object_capacity;
     struct OutputSection *outputs;
     size_t output_count;
     struct ExportEntry *exports;
@@ -172,24 +174,25 @@ static void copy_fixed_string(char *destination, size_t capacity, const uint8_t 
     destination[length] = '\0';
 }
 
-static bool load_object(struct Linker *linker, const char *path, struct InputObject *object) {
+static bool load_object_memory(
+    struct Linker *linker,
+    const char *path,
+    const uint8_t *file,
+    size_t file_size,
+    struct InputObject *object
+) {
     memset(object, 0, sizeof(*object));
-    size_t file_size = 0;
-    uint8_t *file = read_whole_file(path, &file_size);
     if (file == NULL || file_size < OBJECT_HEADER_SIZE) {
-        free(file);
         link_error(linker, "cannot read object file '%s'", path);
         return false;
     }
     if (memcmp(file + OBJECT_HEADER_OFFSET_MAGIC, OBJECT_MAGIC_TEXT, 8) != 0
         || read_le32(file + OBJECT_HEADER_OFFSET_VERSION) != OBJECT_VERSION) {
-        free(file);
         link_error(linker, "invalid object header in '%s'", path);
         return false;
     }
     object->path = malloc(strlen(path) + 1);
     if (object->path == NULL) {
-        free(file);
         link_error(linker, "out of memory");
         return false;
     }
@@ -202,7 +205,6 @@ static bool load_object(struct Linker *linker, const char *path, struct InputObj
         + (uint64_t)object->symbol_count * OBJECT_SYMBOL_ENTRY_SIZE
         + (uint64_t)object->relocation_count * OBJECT_RELOCATION_ENTRY_SIZE;
     if (table_size > file_size) {
-        free(file);
         link_error(linker, "truncated object file '%s'", path);
         return false;
     }
@@ -210,7 +212,6 @@ static bool load_object(struct Linker *linker, const char *path, struct InputObj
     object->symbols = calloc(object->symbol_count == 0 ? 1 : object->symbol_count, sizeof(struct InputSymbol));
     object->relocations = calloc(object->relocation_count == 0 ? 1 : object->relocation_count, sizeof(struct InputRelocation));
     if (object->sections == NULL || object->symbols == NULL || object->relocations == NULL) {
-        free(file);
         link_error(linker, "out of memory");
         return false;
     }
@@ -226,20 +227,17 @@ static bool load_object(struct Linker *linker, const char *path, struct InputObj
         section->size = read_le64(cursor + OBJECT_SECTION_OFFSET_SIZE);
         section->data_offset = read_le64(cursor + OBJECT_SECTION_OFFSET_DATA_OFFSET);
         if (section->size > (uint64_t)SIZE_MAX) {
-            free(file);
             link_error(linker, "section size overflow in '%s'", path);
             return false;
         }
         if ((section->flags & IMAGE_FLAG_BSS) == 0 && section->size > 0) {
             if (section->data_offset > file_size || section->size > file_size - section->data_offset) {
-                free(file);
                 link_error(linker, "section data out of bounds in '%s'", path);
                 return false;
             }
         }
         section->data = calloc(1, section->size == 0 ? 1 : (size_t)section->size);
         if (section->data == NULL) {
-            free(file);
             link_error(linker, "out of memory");
             return false;
         }
@@ -258,7 +256,6 @@ static bool load_object(struct Linker *linker, const char *path, struct InputObj
         }
         if (symbol->section_index >= object->section_count
             || symbol->value > object->sections[symbol->section_index].size) {
-            free(file);
             link_error(linker, "invalid symbol section/value in '%s'", path);
             return false;
         }
@@ -274,7 +271,6 @@ static bool load_object(struct Linker *linker, const char *path, struct InputObj
         reloc->addend = (int64_t)read_le64(cursor + OBJECT_RELOCATION_OFFSET_ADDEND);
         if (reloc->section_index >= object->section_count
             || reloc->symbol_index >= object->symbol_count) {
-            free(file);
             link_error(linker, "invalid relocation reference in '%s'", path);
             return false;
         }
@@ -283,12 +279,10 @@ static bool load_object(struct Linker *linker, const char *path, struct InputObj
         if ((reloc->type != OBJECT_RELOC_ABS && reloc->type != OBJECT_RELOC_JUMP)
             || reloc->width == 0 || reloc->width > 8
             || reloc->offset > section->size || patch_size > section->size - reloc->offset) {
-            free(file);
             link_error(linker, "invalid relocation in '%s'", path);
             return false;
         }
     }
-    free(file);
     return true;
 }
 
@@ -338,6 +332,130 @@ static struct ExportEntry *find_export(struct Linker *linker, const char *name) 
     return NULL;
 }
 
+static bool ensure_object_capacity(struct Linker *linker) {
+    if (linker->object_count < linker->object_capacity) {
+        return true;
+    }
+    size_t capacity = linker->object_capacity == 0 ? 8 : linker->object_capacity * 2;
+    struct InputObject *objects = realloc(linker->objects, capacity * sizeof(*objects));
+    if (objects == NULL) {
+        link_error(linker, "out of memory");
+        return false;
+    }
+    linker->objects = objects;
+    linker->object_capacity = capacity;
+    return true;
+}
+
+struct ArchiveLinkContext {
+    struct Linker *linker;
+    const char *archive_path;
+};
+
+static bool symbol_defined_in_loaded_objects(struct Linker *linker, const char *name) {
+    for (size_t object_index = 0; object_index < linker->object_count; object_index++) {
+        struct InputObject *object = &linker->objects[object_index];
+        for (uint32_t symbol_index = 0; symbol_index < object->symbol_count; symbol_index++) {
+            struct InputSymbol *symbol = &object->symbols[symbol_index];
+            if (symbol->section_index != OBJECT_SYMBOL_UNDEFINED_SECTION
+                && (symbol->flags & OBJECT_SYMBOL_FLAG_EXPORTED) != 0
+                && strcmp(symbol->name, name) == 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static bool symbol_referenced_in_loaded_objects(struct Linker *linker, const char *name) {
+    for (size_t object_index = 0; object_index < linker->object_count; object_index++) {
+        struct InputObject *object = &linker->objects[object_index];
+        for (uint32_t symbol_index = 0; symbol_index < object->symbol_count; symbol_index++) {
+            struct InputSymbol *symbol = &object->symbols[symbol_index];
+            if (symbol->section_index == OBJECT_SYMBOL_UNDEFINED_SECTION
+                && strcmp(symbol->name, name) == 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static bool archive_symbol_needed(void *context, const char *name) {
+    struct ArchiveLinkContext *archive = context;
+    if (symbol_defined_in_loaded_objects(archive->linker, name)) {
+        return false;
+    }
+    return symbol_referenced_in_loaded_objects(archive->linker, name);
+}
+
+static bool archive_load_member(
+    void *context,
+    const char *member_name,
+    const uint8_t *data,
+    size_t size
+) {
+    struct ArchiveLinkContext *archive = context;
+    struct Linker *linker = archive->linker;
+    if (!ensure_object_capacity(linker)) {
+        return false;
+    }
+    size_t path_length = strlen(archive->archive_path) + strlen(member_name) + 3;
+    char *display_name = malloc(path_length);
+    if (display_name == NULL) {
+        link_error(linker, "out of memory");
+        return false;
+    }
+    snprintf(display_name, path_length, "%s(%s)", archive->archive_path, member_name);
+    bool ok = load_object_memory(
+        linker, display_name, data, size, &linker->objects[linker->object_count]);
+    free(display_name);
+    if (!ok) {
+        return false;
+    }
+    linker->object_count++;
+    return true;
+}
+
+static bool lookup_output_section(
+    void *context,
+    const char *name,
+    uint64_t *address,
+    uint64_t *size
+) {
+    struct Linker *linker = context;
+    for (size_t index = 0; index < linker->output_count; index++) {
+        struct OutputSection *output = &linker->outputs[index];
+        if (strcmp(output->definition->name, name) == 0) {
+            *address = output->address;
+            *size = output->size;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool add_script_symbols(struct Linker *linker, const struct LinkerScript *script) {
+    for (struct LinkerSymbol *symbol = script->symbols_head;
+         symbol != NULL;
+         symbol = symbol->next) {
+        uint64_t dot = 0;
+        if (symbol->dot_anchor > 0 && symbol->dot_anchor <= linker->output_count) {
+            struct OutputSection *previous = &linker->outputs[symbol->dot_anchor - 1];
+            dot = previous->address + previous->size;
+        }
+        uint64_t value = 0;
+        if (!linker_script_eval_expr(symbol->expr, lookup_output_section, linker, dot, &value)) {
+            link_error(linker, "cannot evaluate linker script symbol '%s'", symbol->name);
+            return false;
+        }
+        if (!add_export(linker, symbol->name, value)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static struct OutputSection *find_output_for_section(struct Linker *linker, struct InputSection *section) {
     if (!section->placed || section->output_index >= linker->output_count) {
         return NULL;
@@ -356,13 +474,18 @@ static bool layout_sections(struct Linker *linker, const struct LinkerScript *sc
         link_error(linker, "out of memory");
         return false;
     }
+    uint64_t next_auto_address = 0;
     size_t output_index = 0;
     for (struct LinkerOutputSection *definition = script->sections_head;
          definition != NULL;
          definition = definition->next, output_index++) {
         struct OutputSection *output = &linker->outputs[output_index];
         output->definition = definition;
-        output->address = definition->address;
+        if (definition->auto_address) {
+            output->address = align_up(next_auto_address, 8);
+        } else {
+            output->address = definition->address;
+        }
         if ((output->address & 7ULL) != 0) {
             link_error(linker, "output section '%s' address is not 8-byte aligned", definition->name);
             return false;
@@ -395,6 +518,7 @@ static bool layout_sections(struct Linker *linker, const struct LinkerScript *sc
             }
         }
         output->size = cursor - output->address;
+        next_auto_address = output->address + output->size;
         output->flags = any
             ? (permissions | (all_bss ? IMAGE_FLAG_BSS : IMAGE_FLAG_OCCUPIES_FILE))
             : 0;
@@ -495,10 +619,15 @@ static bool apply_relocations(struct Linker *linker) {
             if (symbol->section_index == OBJECT_SYMBOL_UNDEFINED_SECTION) {
                 struct ExportEntry *export_entry = find_export(linker, symbol->name);
                 if (export_entry == NULL) {
-                    link_error(linker, "undefined symbol '%s' referenced by '%s'", symbol->name, object->path);
-                    return false;
+                    if ((symbol->flags & OBJECT_SYMBOL_FLAG_WEAK) != 0) {
+                        target = 0;
+                    } else {
+                        link_error(linker, "undefined symbol '%s' referenced by '%s'", symbol->name, object->path);
+                        return false;
+                    }
+                } else {
+                    target = export_entry->address;
                 }
-                target = export_entry->address;
             } else {
                 target = symbol->placed_address;
             }
@@ -640,19 +769,65 @@ bool windld_link(
     if (!script_ok) {
         return false;
     }
-    linker.objects = calloc(object_count, sizeof(struct InputObject));
-    if (linker.objects == NULL) {
-        linker_script_free(&script);
+    struct PendingArchive {
+        const char *path;
+        uint8_t *data;
+        size_t size;
+    };
+    struct PendingArchive *archives = calloc(object_count, sizeof(*archives));
+    size_t archive_count = 0;
+    bool ok = archives != NULL;
+    if (!ok) {
         link_error(&linker, "out of memory");
-        return false;
     }
-    linker.object_count = object_count;
-    bool ok = true;
     for (size_t index = 0; index < object_count && ok; index++) {
-        ok = load_object(&linker, object_paths[index], &linker.objects[index]);
+        const char *path = object_paths[index];
+        size_t file_size = 0;
+        uint8_t *file = read_whole_file(path, &file_size);
+        if (file == NULL) {
+            link_error(&linker, "cannot read input file '%s'", path);
+            ok = false;
+            break;
+        }
+        if (file_size >= 8 && memcmp(file, "!<arch>\n", 8) == 0) {
+            archives[archive_count].path = path;
+            archives[archive_count].data = file;
+            archives[archive_count].size = file_size;
+            archive_count++;
+        } else {
+            ok = ensure_object_capacity(&linker);
+            if (ok) {
+                ok = load_object_memory(
+                    &linker, path, file, file_size, &linker.objects[linker.object_count]);
+                if (ok) {
+                    linker.object_count++;
+                }
+            }
+            free(file);
+        }
     }
+    bool archive_progress = true;
+    while (ok && archive_progress) {
+        archive_progress = false;
+        for (size_t index = 0; index < archive_count && ok; index++) {
+            size_t before = linker.object_count;
+            struct ArchiveLinkContext archive = { &linker, archives[index].path };
+            ok = linker_archive_link(
+                archives[index].data, archives[index].size,
+                archive_symbol_needed, archive_load_member,
+                &archive, error, error_size);
+            if (linker.object_count != before) {
+                archive_progress = true;
+            }
+        }
+    }
+    for (size_t index = 0; index < archive_count; index++) {
+        free(archives[index].data);
+    }
+    free(archives);
     if (ok) {
         ok = layout_sections(&linker, &script)
+            && add_script_symbols(&linker, &script)
             && resolve_symbols(&linker, entry_override, &script)
             && apply_relocations(&linker)
             && write_image(&linker, output_path);

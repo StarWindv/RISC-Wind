@@ -99,13 +99,16 @@ def W_RET : WindInst<(outs), (ins), "JMP LR", []> {
 def P_CALL : WindPseudo<(outs), (ins brtarget:$target, i64imm:$stack_count, variable_ops)> {
   let isCall = 1;
   let hasSideEffects = 1;
+  let Uses = [TPR];
   let Defs = [LR];
 }
 def P_CALLR : WindPseudo<(outs), (ins GPR:$target, i64imm:$stack_count, variable_ops)> {
   let isCall = 1;
   let hasSideEffects = 1;
+  let Uses = [TPR];
   let Defs = [LR];
 }
+
 def P_MOVI64 : WindPseudo<(outs GPR:$rd), (ins i64imm:$imm)>;
 def P_ADDR : WindPseudo<(outs GPR:$rd), (ins symtarget:$sym)>;
 def P_FRAMEADDR : WindPseudo<(outs GPR:$rd), (ins fiproxy:$fi)>;

@@ -65,6 +65,7 @@ target_link_libraries(windasm PRIVATE assembler_core)
 
 add_library(linker_core STATIC
     Linker/linker.c
+    Linker/linker_archive.c
     Linker/linker_script.c
 )
 target_include_directories(linker_core PUBLIC Linker)
