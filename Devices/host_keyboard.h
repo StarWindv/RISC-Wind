@@ -17,7 +17,8 @@ struct HostKeyEvent {
 };
 typedef struct HostKeyEvent HostKeyEvent_t;
 
-typedef void (*HostKeyEventCallback)(void *context, const HostKeyEvent_t *event);
+// Returns true when the event was accepted; false asks the producer to retry.
+typedef bool (*HostKeyEventCallback)(void *context, const HostKeyEvent_t *event);
 
 struct HostKeyboard {
     HostKeyEventCallback callback;

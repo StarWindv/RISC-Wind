@@ -71,7 +71,7 @@ static size_t drain_fifo(MMIOBus_t *bus, uint8_t *output, size_t capacity) {
 }
 
 static void test_no_firmware(void) {
-    KeyboardController_t controller;
+    static KeyboardController_t controller;
     test_check(keyboard_controller_init(&controller, NULL) && !keyboard_controller_has_firmware(&controller),
         "controller initializes silently without firmware path");
     keyboard_controller_destroy(&controller);
@@ -82,7 +82,7 @@ static void test_no_firmware(void) {
     test_check(keyboard_controller_init(&controller, TEST_FIRMWARE_IMAGE), "load assembled keyboard firmware");
     keyboard_controller_destroy(&controller);
 
-    KeyboardController_t silent;
+    static KeyboardController_t silent;
     keyboard_controller_init(&silent, NULL);
     MMIOBus_t bus;
     mmio_bus_init(&bus);
@@ -105,7 +105,7 @@ static void test_no_firmware(void) {
     );
     keyboard_controller_destroy(&silent);
 
-    KeyboardController_t missing;
+    static KeyboardController_t missing;
     test_check(!keyboard_controller_init(&missing, ".temp/keyboard_firmware_does_not_exist.img"),
         "missing firmware image is rejected");
     keyboard_controller_destroy(&missing);
@@ -154,7 +154,7 @@ int main(void) {
 
     test_no_firmware();
 
-    KeyboardController_t controller;
+    static KeyboardController_t controller;
     test_check(keyboard_controller_init(&controller, TEST_FIRMWARE_IMAGE) && keyboard_controller_has_firmware(&controller),
         "controller loads firmware image into MCU");
     InterruptController_t interrupt_controller;
@@ -238,10 +238,18 @@ int main(void) {
     __atomic_store_n(&interrupt_controller.pending, 0, __ATOMIC_RELEASE);
 
     mmio_bus_write64(&bus, MMIO_KEYBOARD_BASE + KEYBOARD_MMIO_REGISTER_CONTROL, KEYBOARD_CONTROL_ENABLE | KEYBOARD_CONTROL_FLUSH);
-    for (unsigned int index = 0; index < KEYBOARD_OUTPUT_FIFO_CAPACITY; index++) {
-        push_char(&controller, 'x');
+    unsigned int pushed = 0;
+    while (pushed < KEYBOARD_OUTPUT_FIFO_CAPACITY) {
+        unsigned int batch = 12000;
+        if (pushed + batch > KEYBOARD_OUTPUT_FIFO_CAPACITY) {
+            batch = KEYBOARD_OUTPUT_FIFO_CAPACITY - pushed;
+        }
+        for (unsigned int index = 0; index < batch; index++) {
+            push_char(&controller, 'x');
+        }
+        pushed += batch;
+        step_controller(&controller);
     }
-    step_controller(&controller);
     for (unsigned int index = 0; index < 10; index++) {
         push_char(&controller, 'y');
     }
@@ -251,14 +259,16 @@ int main(void) {
         (status & KEYBOARD_STATUS_DATA_READY) != 0 && (status & KEYBOARD_STATUS_OVERRUN) != 0,
         "output FIFO overflow sets overrun and keeps FIFO full"
     );
-    uint8_t fifo_output[KEYBOARD_OUTPUT_FIFO_CAPACITY + 4];
-    size_t fifo_count = drain_fifo(&bus, fifo_output, sizeof(fifo_output));
+    uint8_t *fifo_output = (uint8_t *)malloc(KEYBOARD_OUTPUT_FIFO_CAPACITY + 4);
+    test_check(fifo_output != NULL, "allocate FIFO output buffer");
+    size_t fifo_count = fifo_output != NULL ? drain_fifo(&bus, fifo_output, KEYBOARD_OUTPUT_FIFO_CAPACITY + 4) : 0;
     bool all_x = fifo_count == KEYBOARD_OUTPUT_FIFO_CAPACITY;
     for (size_t index = 0; index < fifo_count && all_x; index++) {
         if (fifo_output[index] != 'x') {
             all_x = false;
         }
     }
+    free(fifo_output);
     test_check(all_x, "overrun drops new characters and preserves FIFO content");
     status = read_keyboard_register(&bus, KEYBOARD_MMIO_REGISTER_STATUS);
     test_check(

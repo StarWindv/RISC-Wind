@@ -44,6 +44,16 @@ add_library(storage_ssd STATIC
     SSD/ssd.c
 )
 
+add_library(ext2_core STATIC
+    Firmware/FileSystem/ext2_cache.c
+    Firmware/FileSystem/ext2_super.c
+    Firmware/FileSystem/ext2_inode.c
+    Firmware/FileSystem/ext2_file.c
+    Firmware/FileSystem/ext2_dir.c
+    Firmware/FileSystem/ext2_format.c
+    Firmware/FileSystem/ext2_check.c
+)
+
 add_library(cpu_core STATIC
     CPU/cpu.c
     CPU/cpu_system.c
@@ -86,6 +96,15 @@ target_link_libraries(windld PRIVATE linker_core)
 add_executable(linker_test Linker/linker_test.c)
 target_link_libraries(linker_test PRIVATE linker_core assembler_core cpu_core)
 add_test(NAME linker_test COMMAND linker_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(ext2_test Firmware/FileSystem/ext2_test.c)
+target_link_libraries(ext2_test PRIVATE ext2_core)
+add_test(NAME ext2_test COMMAND ext2_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(wdos_mkimage Examples/wdos/tools/wdos_mkimage.c Examples/wdos/tools/wdos_host.c)
+target_link_libraries(wdos_mkimage PRIVATE ext2_core)
+add_executable(wdos_put Examples/wdos/tools/wdos_put.c Examples/wdos/tools/wdos_host.c)
+target_link_libraries(wdos_put PRIVATE ext2_core)
 
 add_executable(macro_test Lib/macro_test.c)
 target_link_libraries(macro_test PRIVATE assembler_core cpu_core)
@@ -205,6 +224,26 @@ if(EXISTS "${LLVM_C_INCLUDE_DIR}/llvm-c/Core.h" AND EXISTS "${LLVM_C_LIBRARY}")
                 "-DSOURCEDIR=${CMAKE_SOURCE_DIR}"
                 -P "${CMAKE_SOURCE_DIR}/Compiler/run_compiler_test.cmake"
             )
+            find_program(WDOS_PYTHON NAMES python python3)
+            if(WDOS_PYTHON)
+                file(MAKE_DIRECTORY "${CMAKE_SOURCE_DIR}/.temp/wdos_test")
+                add_test(NAME wdos_test COMMAND "${CMAKE_COMMAND}"
+                    "-DPYTHON=${WDOS_PYTHON}"
+                    "-DCLANG=${WIND_CLANG}"
+                    "-DCLANG_RESOURCE_DIR=${LLVM_RESOURCE_DIR}"
+                    "-DWINDLLC=${WIND_LLVM_WINDLLC}"
+                    "-DWINDASM=$<TARGET_FILE:windasm>"
+                    "-DWINDLD=$<TARGET_FILE:windld>"
+                    "-DWDOS_MKIMAGE=$<TARGET_FILE:wdos_mkimage>"
+                    "-DWDOS_PUT=$<TARGET_FILE:wdos_put>"
+                    "-DEMULATOR=$<TARGET_FILE:emulator>"
+                    "-DSOURCEDIR=${CMAKE_SOURCE_DIR}"
+                    "-DWORKDIR=${CMAKE_SOURCE_DIR}/.temp/wdos_test"
+                    -P "${CMAKE_SOURCE_DIR}/Examples/wdos/tests/wdos_test.cmake"
+                )
+            else()
+                message(STATUS "python not found; skipping wdos integration test")
+            endif()
         endif()
     else()
         message(STATUS "clang not found; skipping compiler integration tests (set -DWIND_CLANG=...)")

@@ -23,8 +23,8 @@
 #define KEYBOARD_CONTROL_IRQ_ENABLE (1ULL << 1)
 #define KEYBOARD_CONTROL_FLUSH (1ULL << 2)
 
-#define KEYBOARD_OUTPUT_FIFO_CAPACITY 64U
-#define KEYBOARD_HOST_EVENT_CAPACITY 64U
+#define KEYBOARD_OUTPUT_FIFO_CAPACITY (1U << 20)
+#define KEYBOARD_HOST_EVENT_CAPACITY (1U << 17)
 #define KEYBOARD_HOST_EVENT_KEY_UP (1ULL << 32)
 
 #define KEYBOARD_MCU_MEMORY_SIZE 0x4000ULL
@@ -69,7 +69,7 @@ void keyboard_controller_attach_interrupt_controller(
 );
 bool keyboard_controller_has_firmware(const KeyboardController_t *device);
 MMIODevice_t keyboard_controller_mmio(KeyboardController_t *device);
-void keyboard_controller_push_host_event(KeyboardController_t *device, const HostKeyEvent_t *event);
+bool keyboard_controller_push_host_event(KeyboardController_t *device, const HostKeyEvent_t *event);
 void keyboard_controller_step(KeyboardController_t *device, uint64_t max_instructions);
 
 #endif

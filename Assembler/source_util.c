@@ -3,15 +3,22 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 char *source_read_whole_file(const char *path) {
+    FILE *file = NULL;
+#ifdef _WIN32
     wchar_t wide_path[MAX_PATH * 4];
     int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide_path, (int)(sizeof(wide_path) / sizeof(wide_path[0])));
-    FILE *file = NULL;
     if (length > 0) {
         file = _wfopen(wide_path, L"rb");
     }
+#else
+    file = fopen(path, "rb");
+#endif
     if (file == NULL) {
         return NULL;
     }

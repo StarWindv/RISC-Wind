@@ -1,0 +1,8 @@
+run /pico_hello.img alpha beta
+run /m2.img --version
+run /m2.img -A wind -f /examples/tiny.c -o /m2_tiny.s
+run /windasm.img -c /m2_tiny.s -o /m2_tiny.rwo
+run /windld.img -T /app.ld -o /m2_tiny.img -e _start /m2_tiny.rwo /m2_crt0.rwo
+run /m2_tiny.img a b c
+cat /examples/tiny.c
+exit

@@ -2,10 +2,11 @@
 
 #include <string.h>
 
-static void host_keyboard_dispatch(HostKeyboard_t *keyboard, const HostKeyEvent_t *event) {
-    if (keyboard->callback != NULL) {
-        keyboard->callback(keyboard->context, event);
+static bool host_keyboard_dispatch(HostKeyboard_t *keyboard, const HostKeyEvent_t *event) {
+    if (keyboard->callback == NULL) {
+        return true;
     }
+    return keyboard->callback(keyboard->context, event);
 }
 
 static uint8_t host_keyboard_modifiers(DWORD control_state) {
@@ -29,14 +30,22 @@ static void host_keyboard_console_record(HostKeyboard_t *keyboard, const KEY_EVE
     event.modifiers = host_keyboard_modifiers(key->dwControlKeyState);
     event.is_key_up = !key->bKeyDown;
     if (!key->bKeyDown) {
-        host_keyboard_dispatch(keyboard, &event);
+        while (!host_keyboard_dispatch(keyboard, &event)) {
+            if (WaitForSingleObject(keyboard->stop_event, 1) != WAIT_TIMEOUT) {
+                return;
+            }
+        }
         return;
     }
     WORD repeat = key->wRepeatCount == 0 ? 1 : key->wRepeatCount;
     for (WORD count = 0; count < repeat; count++) {
         HostKeyEvent_t down = event;
         down.is_key_up = false;
-        host_keyboard_dispatch(keyboard, &down);
+        while (!host_keyboard_dispatch(keyboard, &down)) {
+            if (WaitForSingleObject(keyboard->stop_event, 1) != WAIT_TIMEOUT) {
+                return;
+            }
+        }
     }
 }
 
@@ -72,20 +81,25 @@ static DWORD WINAPI host_keyboard_console_worker(LPVOID argument) {
     return 0;
 }
 
-static void host_keyboard_stream_bytes(HostKeyboard_t *keyboard, const uint8_t *bytes, DWORD length) {
+static bool host_keyboard_stream_bytes(HostKeyboard_t *keyboard, const uint8_t *bytes, DWORD length) {
     for (DWORD index = 0; index < length; index++) {
         HostKeyEvent_t event;
         event.unicode = bytes[index];
         event.virtual_key = 0;
         event.modifiers = 0;
         event.is_key_up = false;
-        host_keyboard_dispatch(keyboard, &event);
+        while (!host_keyboard_dispatch(keyboard, &event)) {
+            if (WaitForSingleObject(keyboard->stop_event, 1) != WAIT_TIMEOUT) {
+                return false;
+            }
+        }
     }
+    return true;
 }
 
 static DWORD WINAPI host_keyboard_stream_worker(LPVOID argument) {
     HostKeyboard_t *keyboard = (HostKeyboard_t *)argument;
-    uint8_t buffer[64];
+    uint8_t buffer[4096];
     for (;;) {
         if (keyboard->input_is_pipe) {
             DWORD available = 0;
@@ -118,7 +132,9 @@ static DWORD WINAPI host_keyboard_stream_worker(LPVOID argument) {
         if (received == 0) {
             break;
         }
-        host_keyboard_stream_bytes(keyboard, buffer, received);
+        if (!host_keyboard_stream_bytes(keyboard, buffer, received)) {
+            break;
+        }
     }
     return 0;
 }

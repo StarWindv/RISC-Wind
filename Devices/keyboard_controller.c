@@ -412,17 +412,18 @@ MMIODevice_t keyboard_controller_mmio(KeyboardController_t *device) {
     return mmio;
 }
 
-void keyboard_controller_push_host_event(KeyboardController_t *device, const HostKeyEvent_t *event) {
+bool keyboard_controller_push_host_event(KeyboardController_t *device, const HostKeyEvent_t *event) {
     if (device == NULL || event == NULL) {
-        return;
+        return false;
     }
     uint64_t tail = __atomic_load_n(&device->host_tail, __ATOMIC_RELAXED);
     uint64_t head = __atomic_load_n(&device->host_head, __ATOMIC_ACQUIRE);
     if (tail - head >= KEYBOARD_HOST_EVENT_CAPACITY) {
-        return;
+        return false;
     }
     device->host_events[tail & (KEYBOARD_HOST_EVENT_CAPACITY - 1U)] = keyboard_controller_pack_event(event);
     __atomic_store_n(&device->host_tail, tail + 1ULL, __ATOMIC_RELEASE);
+    return true;
 }
 
 void keyboard_controller_step(KeyboardController_t *device, uint64_t max_instructions) {

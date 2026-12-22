@@ -500,8 +500,8 @@ SSD 完成时先写回完成状态(release 序), 再向 Disk 线 (line 1) 发出
 | `0x08` | `STATUS` | 只读; bit0 DATA_READY, bit1 OVERRUN, bit2 ENABLED, bit3 IRQ_ENABLED |
 | `0x10` | `CONTROL` | 读写; bit0 ENABLE, bit1 IRQ_ENABLE, bit2 FLUSH(写 1 清空 FIFO 与 OVERRUN, 读为 0) |
 
-- 复位后 `ENABLE=0`, `IRQ_ENABLE=0`, FIFO 为空; 输出 FIFO 容量 64 字节.
-- 宿主按键事件在控制器内排队(容量 64 事件); `ENABLE=0` 时不向 MCU 呈现事件, 固件输出也被丢弃;
+- 复位后 `ENABLE=0`, `IRQ_ENABLE=0`, FIFO 为空; 输出 FIFO 容量 1 MiB (1048576 字节).
+- 宿主按键事件在控制器内排队(容量 1 MiB, 131072 个 8 字节事件); `ENABLE=0` 时不向 MCU 呈现事件, 固件输出也被丢弃;
   启用后固件继续处理已排队事件. FIFO 满时丢弃新字节并置 `OVERRUN`(保持到 `FLUSH`).
 - 只要有字节入队且 `IRQ_ENABLE=1`, 控制器向 INTC Keyboard 线 (line 3) 发边沿;
   中断 pending 需软件写 INTC `CLEAR` W1C 清除.

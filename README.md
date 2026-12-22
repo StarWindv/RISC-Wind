@@ -59,24 +59,25 @@ ISA、指令编码与系统机制的精确定义见 [`arch-guide.md`](arch-guide
 - **Supervisor / User 两级特权**: 支持 CSR、异常向量表、`ERET`、定时器/磁盘/软件/键盘中断. 
 - **MMIO 外设**: 终端、时钟、MMU 配置设备、中断控制器、带可替换 Wind MCU 固件的键盘控制器; MMIO 基址可由配置调整. 
 - **完整工具链**: 汇编 → 可重定位目标 → 链接 → 镜像 → BootLoader/模拟器. 
+- **文件系统与磁盘操作系统**: 独立的 ext2 驱动与交互式 `wdos` (文件/目录管理、Shell 重定向与历史, 可直接加载运行磁盘上的 `RWINDIMG` 程序; 镜像内含 M2-Planet 编译器、guest `windasm`/`windld` 与 picolibc, 支持在 DOS 内直接编译并运行 C 程序). 
 - **C 语言支持**: LLVM 18 后端将优化后的 LLVM IR 生成 WindAssembly, 支持标量整数/指针、控制流、函数调用、递归、结构体/数组和全局数据. 
 
 ## 仓库结构
 
-| 路径             | 内容                                                                                                                        |
-|------------------|-----------------------------------------------------------------------------------------------------------------------------|
-| `CPU/`           | CPU 核心、寄存器与译码、MMU、BooterLoader、模拟器入口                                                                       |
-| `Devices/`       | MMIO 总线、终端、时钟、中断控制器、键盘控制器与主机原始输入                                                                 |
-| `SSD/`           | 文件模拟的 SSD 块设备与异步队列                                                                                             |
-| `Assembler/`     | WindAssembly 汇编器、镜像与可重定位目标输出                                                                                 |
-| `Linker/`        | `windld` 链接器与 linker script 解析器                                                                                      |
-| `Image/`         | `RWINDIMG`/`RWINDOBJ` 格式定义与镜像文件读取                                                                                |
-| `Firmware/`      | 固件与驱动: `BootLoader/` (汇编版 BootLoader 及测试)、`Keyboard/` (键盘控制器固件、guest 驱动库 `wind_kbd.asm`、文档与测试) |
-| `Lib/`           | 通用汇编库 `wind_macros.asm` 与终端 I/O 库 `wind_io.asm`                                                                    |
-| `Examples/`      | 示例 (`fib30.asm`、`fib30.c`、`io_demo.c`、`kbd_demo.asm`、`kbd_echo.c`)                                                    |
-| `Compiler/`      | C ABI 文档与旧栈机式后端 `windllc`                                                                                          |
-| `Compiler/llvm/` | LLVM 18 out-of-tree 目标后端 `windllc-llvm`                                                                                 |
-| `arch-guide.md`  | 权威架构与指令集文档                                                                                                        |
+| 路径             | 内容                                                                                                                                                                                    |
+|------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `CPU/`           | CPU 核心、寄存器与译码、MMU、BooterLoader、模拟器入口                                                                                                                                   |
+| `Devices/`       | MMIO 总线、终端、时钟、中断控制器、键盘控制器与主机原始输入                                                                                                                             |
+| `SSD/`           | 文件模拟的 SSD 块设备与异步队列                                                                                                                                                         |
+| `Assembler/`     | WindAssembly 汇编器、镜像与可重定位目标输出                                                                                                                                             |
+| `Linker/`        | `windld` 链接器与 linker script 解析器                                                                                                                                                  |
+| `Image/`         | `RWINDIMG`/`RWINDOBJ` 格式定义与镜像文件读取                                                                                                                                            |
+| `Firmware/`      | 固件与驱动: `BootLoader/` (汇编版 BootLoader 及测试)、`Keyboard/` (键盘控制器固件与 `wind_kbd.asm`)、`FileSystem/` (独立 ext2 驱动与测试)、`Disk/` (`TRAP DISK` 驱动库 `wind_disk.asm`) |
+| `Lib/`           | 通用汇编库 `wind_macros.asm` 与终端 I/O 库 `wind_io.asm`                                                                                                                                |
+| `Examples/`      | 示例 (`fib30.asm`、`fib30.c`、`io_demo.c`、`kbd_demo.asm`、`kbd_echo.c`) 与磁盘操作系统 `wdos/` (内核、示例程序、guest 工具链与 picolibc 平台层、宿主打包工具、测试)                   |
+| `Compiler/`      | C ABI 文档与旧栈机式后端 `windllc`                                                                                                                                                      |
+| `Compiler/llvm/` | LLVM 18 out-of-tree 目标后端 `windllc-llvm`                                                                                                                                             |
+| `arch-guide.md`  | 权威架构与指令集文档                                                                                                                                                                    |
 
 ## 构建与测试
 
@@ -321,7 +322,7 @@ MMU 权限、BootLoader 细节和异常/中断语义见 [`arch-guide.md`](arch-g
 
 - **终端输出**: 向 `mmio_base + 0x00` (`TX`) 写入 64-bit 值, 终端把低 8 位作为字符输出; 
   `mmio_base + 0x08` (`STATUS`) bit0 恒为 1. 终端只写, 没有输入寄存器. 默认 `mmio_base` 为 `0x10000000` (guest 从 0x18 读取). 
-- **键盘输入**: 键盘控制器 MMIO 位于 `mmio_base + 0x4000`, 提供 `DATA`/`STATUS`/`CONTROL` 与 64 字节输出 FIFO;
+- **键盘输入**: 键盘控制器 MMIO 位于 `mmio_base + 0x4000`, 提供 `DATA`/`STATUS`/`CONTROL` 与 1 MiB 输出 FIFO;
   控制器内置 Wind MCU 执行可替换固件, 将宿主 raw 按键事件转换为 UTF-8 字节(含特殊键序列)并入队, 
   可触发 INTC Keyboard 线(line 3, 向量 19). 宿主终端只负责采集按键, 回显与行编辑由 guest 负责;
   `Firmware/Keyboard/wind_kbd.asm` 提供 `wind_kbd_init`、`wind_kbd_poll`、`wind_kbd_getc`、`wind_kbd_readline`. 
@@ -333,7 +334,10 @@ MMU 权限、BootLoader 细节和异常/中断语义见 [`arch-guide.md`](arch-g
   `Lib/wind_io.asm` 与 `Firmware/Keyboard/wind_kbd.asm` 的函数直接访问 MMIO, 只能用于 Supervisor 态 (内核或独立 Supervisor 程序) ; 
   User 态程序必须通过 `TRAP SOFT` 等 trap 请求内核代为输出/输入, 系统调用约定由内核自行定义. 
 - **持久化 I/O**: SSD 以 4096 字节块为单位, 通过 `TRAP DISK` 异步读写 (BootLoader 就是其示例) ; 
-  当前没有文件系统; 除键盘外, 其他输入可来自内存数据、BootLoader 预置区域或 SSD 块. 
+  `Firmware/Disk/wind_disk.asm` 把 `TRAP DISK` 封装为 C ABI 的阻塞读写函数; `Firmware/FileSystem/`
+  提供独立的 ext2 文件系统驱动 (4096 字节块、大文件间接块、格式化与检查), `Examples/wdos/` 在其上实现
+  交互式 Shell、文件/目录命令与 `RWINDIMG` 程序加载运行, 并通过 `TRAP SOFT` syscall 支持链接 picolibc 的
+  Wind C 程序以及镜像内的 M2-Planet 工具链. 除键盘外, 其他输入也可来自内存数据或 SSD 模块. 
 
 完整说明与全部示例见 [`Lib/wind_io.md`](Lib/wind_io.md) 与 [`Firmware/Keyboard/wind_kbd.md`](Firmware/Keyboard/wind_kbd.md). 
 前者列出 `Lib/wind_io.asm` 的 `wind_putc`、`wind_puts`、`wind_puthex64`、`wind_putdec` 四个函数的参数、寄存器和栈使用约定, 
@@ -423,6 +427,9 @@ SECTIONS {
 | [`Assembler/pseudo_inst.md`](Assembler/pseudo_inst.md)           | WindAssembly 汇编语法、伪指令、宏、数据段、可重定位目标与链接                    |
 | [`Lib/wind_io.md`](Lib/wind_io.md)                               | 终端 MMIO、内存/MMIO 读写规则、汇编 I/O 库 API、C 调用示例、特权级切换与输出限制 |
 | [`Firmware/Keyboard/wind_kbd.md`](Firmware/Keyboard/wind_kbd.md) | 键盘控制器寄存器、raw 输入模式、固件替换与 `wind_kbd.asm` 驱动库                 |
+| [`Firmware/FileSystem/ext2.md`](Firmware/FileSystem/ext2.md)     | 独立 ext2 文件系统驱动: 块缓存、inode/目录/大文件、格式化与 fsck 检查            |
+| [`Firmware/Disk/wind_disk.md`](Firmware/Disk/wind_disk.md)       | `TRAP DISK` 的 C ABI 驱动库 `wind_disk.asm`                                      |
+| [`Examples/wdos/wdos.md`](Examples/wdos/wdos.md)                 | wdos 磁盘操作系统: Shell 命令、程序模型、构建打包与测试                          |
 | [`Compiler/abi.md`](Compiler/abi.md)                             | C ABI、调用约定、栈布局、编译器流水线、支持范围与限制                            |
 | [`Compiler/llvm/README.md`](Compiler/llvm/README.md)             | LLVM 18 out-of-tree 后端的构建、选项、实现结构与使用示例                         |
 | [`Examples/fib30.asm`](Examples/fib30.asm)                       | 手写 WindAssembly 递归 `fib(30)` 示例                                            |

@@ -242,7 +242,7 @@ static void run_scenario(
     TerminalDevice_t terminal_device;
     terminal_device_init(&terminal_device, &terminal);
 
-    KeyboardController_t keyboard_controller;
+    static KeyboardController_t keyboard_controller;
     InterruptController_t interrupt_controller;
     intc_init(&interrupt_controller);
     bool controller_ready = keyboard_controller_init(&keyboard_controller, TEST_FIRMWARE_IMAGE);

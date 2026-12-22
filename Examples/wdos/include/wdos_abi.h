@@ -1,0 +1,55 @@
+// wdos program ABI shared by the kernel and program-side support libraries.
+//
+// Syscall convention (TRAP SOFT):
+//   NR1 = syscall number, NR2..NR6 = arguments 0..4, result returned in NR1.
+//   LR and TPR are preserved; other registers may be clobbered like a C
+//   function call. Syscall number 0 (exit) returns control to the wdos shell;
+//   argument 0 is the exit status.
+//
+// Program entry (wdos loader jump):
+//   NR1 = argc, NR2 = argv (standard C argv array, argv[0] = image path).
+#ifndef WDOS_ABI_H
+#define WDOS_ABI_H
+
+#define WDOS_SYSCALL_EXIT 0
+#define WDOS_SYSCALL_OPEN 1
+#define WDOS_SYSCALL_READ 2
+#define WDOS_SYSCALL_WRITE 3
+#define WDOS_SYSCALL_CLOSE 4
+#define WDOS_SYSCALL_LSEEK 5
+#define WDOS_SYSCALL_BRK 6
+#define WDOS_SYSCALL_UNLINK 7
+
+#define WDOS_O_RDONLY 0
+#define WDOS_O_WRONLY 1
+#define WDOS_O_RDWR 2
+#define WDOS_O_ACCMODE 3
+#define WDOS_O_CREAT 0100
+#define WDOS_O_EXCL 0200
+#define WDOS_O_TRUNC 01000
+#define WDOS_O_APPEND 02000
+
+#define WDOS_SEEK_SET 0
+#define WDOS_SEEK_CUR 1
+#define WDOS_SEEK_END 2
+
+#define WDOS_EPERM 1
+#define WDOS_ENOENT 2
+#define WDOS_EIO 5
+#define WDOS_EBADF 9
+#define WDOS_ENOMEM 12
+#define WDOS_EACCES 13
+#define WDOS_EEXIST 17
+#define WDOS_ENOTDIR 20
+#define WDOS_EISDIR 21
+#define WDOS_EINVAL 22
+#define WDOS_EMFILE 24
+#define WDOS_EFBIG 27
+#define WDOS_ENOSPC 28
+#define WDOS_ESPIPE 29
+#define WDOS_ERANGE 34
+#define WDOS_ENOSYS 88
+#define WDOS_ENOTEMPTY 90
+#define WDOS_ENAMETOOLONG 91
+
+#endif

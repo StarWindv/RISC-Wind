@@ -1,0 +1,11 @@
+cd /work
+cat renamed.txt
+ls sub
+cd /
+rm -r /work
+ls
+format -y wdos2
+ls
+mkdir /fresh
+fsck
+exit

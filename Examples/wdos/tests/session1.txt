@@ -1,0 +1,19 @@
+ver
+mkdir -p /work/sub
+cd /work
+echo hello wdos > note.txt
+cat note.txt
+ls
+cp note.txt sub/copy.txt
+mv note.txt renamed.txt
+ls
+cat sub/copy.txt
+run /hello.img
+run /status.img
+run /fault.img
+run /again.img
+cd /
+rmdir work
+fsck
+df
+exit

@@ -47,8 +47,8 @@ static bool disk_bridge_submit(
     return ssd_submit(bridge->ssd, &request);
 }
 
-static void keyboard_host_event(void *context, const HostKeyEvent_t *event) {
-    keyboard_controller_push_host_event((KeyboardController_t *)context, event);
+static bool keyboard_host_event(void *context, const HostKeyEvent_t *event) {
+    return keyboard_controller_push_host_event((KeyboardController_t *)context, event);
 }
 
 static void print_usage(const char *program) {
@@ -98,7 +98,7 @@ int main(int argc, char **argv) {
     ClockDevice_t clock_device;
     MMUIODevice_t mmu_io_device;
     InterruptController_t interrupt_controller;
-    KeyboardController_t keyboard_controller;
+    static KeyboardController_t keyboard_controller;
     HostKeyboard_t host_keyboard;
     memset(&host_keyboard, 0, sizeof(host_keyboard));
     MMIOBus_t bus;

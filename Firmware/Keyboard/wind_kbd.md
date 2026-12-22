@@ -23,8 +23,8 @@
 | `0x08` | `STATUS`| 只读 | bit0 `DATA_READY`, bit1 `OVERRUN`, bit2 `ENABLED`, bit3 `IRQ_ENABLED` |
 | `0x10` | `CONTROL`| 读写 | bit0 `ENABLE`, bit1 `IRQ_ENABLE`, bit2 `FLUSH` (写 1 清空 FIFO 与 OVERRUN, 读为 0) |
 
-- 复位后控制器禁用 (`ENABLE=0`), 输出 FIFO 为空, 容量 64 字节.
-- 只有 `ENABLE=1` 时固件才处理宿主事件并把输出字节放入 FIFO; 禁用期间宿主事件在控制器事件队列中暂存(容量 64 事件),
+- 复位后控制器禁用 (`ENABLE=0`), 输出 FIFO 为空, 容量 1 MiB (1048576 字节).
+- 只有 `ENABLE=1` 时固件才处理宿主事件并把输出字节放入 FIFO; 禁用期间宿主事件在控制器事件队列中暂存(容量 1 MiB, 131072 个 8 字节事件),
   重新启用后由固件继续转换, 不受 `FLUSH` 影响.
 - FIFO 满时丢弃新字节并置 `OVERRUN`; `OVERRUN` 保持到 `FLUSH`; 读 `DATA` 不会清 `OVERRUN`.
 - FIFO 按字符顺序读出: 用户提前输入的字节会留在 FIFO 中, guest 读取时先返回缓冲内容.
