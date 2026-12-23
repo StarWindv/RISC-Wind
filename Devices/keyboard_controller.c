@@ -47,7 +47,13 @@ static uint64_t keyboard_controller_pack_event(const HostKeyEvent_t *event) {
     return packed;
 }
 
-static bool keyboard_controller_mcu_event_available(const KeyboardController_t *device) {
+#if defined(__clang__) || defined(__GNUC__)
+#define KEYBOARD_ALWAYS_INLINE static inline __attribute__((always_inline))
+#else
+#define KEYBOARD_ALWAYS_INLINE static inline
+#endif
+
+KEYBOARD_ALWAYS_INLINE bool keyboard_controller_mcu_event_available(const KeyboardController_t *device) {
     uint64_t head = __atomic_load_n(&device->host_head, __ATOMIC_RELAXED);
     uint64_t tail = __atomic_load_n(&device->host_tail, __ATOMIC_ACQUIRE);
     return head != tail;
@@ -155,11 +161,12 @@ static bool keyboard_controller_mmio_write(void *context, uint64_t offset, uint6
 static bool keyboard_controller_mcu_mmio_read(void *context, uint64_t offset, uint64_t *value) {
     KeyboardController_t *device = (KeyboardController_t *)context;
     switch (offset) {
-        case KEYBOARD_MCU_MMIO_REGISTER_STATUS:
-            *value = (device->enabled && keyboard_controller_mcu_event_available(device))
-                ? KEYBOARD_MCU_STATUS_EVENT_READY
-                : 0ULL;
+        case KEYBOARD_MCU_MMIO_REGISTER_STATUS: {
+            bool ready = device->enabled && keyboard_controller_mcu_event_available(device);
+            device->mcu_waiting = !ready;
+            *value = ready ? KEYBOARD_MCU_STATUS_EVENT_READY : 0ULL;
             return true;
+        }
         case KEYBOARD_MCU_MMIO_REGISTER_EVENT: {
             uint64_t event = 0;
             if (!device->enabled || !keyboard_controller_mcu_pop_event(device, &event)) {
@@ -364,6 +371,7 @@ static bool keyboard_controller_load_firmware(KeyboardController_t *device, cons
     }
     cpu_attach_mmio(&device->mcu, &device->mcu_bus);
     device->has_firmware = true;
+    device->mcu_waiting = true;
     return true;
 }
 
@@ -426,9 +434,35 @@ bool keyboard_controller_push_host_event(KeyboardController_t *device, const Hos
     return true;
 }
 
+#define KEYBOARD_MCU_POLL_CHUNK 64U
+
 void keyboard_controller_step(KeyboardController_t *device, uint64_t max_instructions) {
     if (device == NULL || !device->has_firmware) {
         return;
     }
-    (void)run_cpu_limited(&device->mcu, max_instructions);
+    if (device->mcu.is_halt || device->mcu.is_fault) {
+        device->mcu_waiting = true;
+        return;
+    }
+    bool event_ready = device->enabled && keyboard_controller_mcu_event_available(device);
+    if (device->mcu_waiting && !event_ready) {
+        return;
+    }
+    uint64_t budget = max_instructions == 0 ? UINT64_MAX : max_instructions;
+    uint64_t executed = 0;
+    device->mcu_waiting = false;
+    while (executed < budget) {
+        uint64_t chunk = budget - executed;
+        if (chunk > KEYBOARD_MCU_POLL_CHUNK) {
+            chunk = KEYBOARD_MCU_POLL_CHUNK;
+        }
+        uint64_t steps = run_cpu_slice(&device->mcu, chunk);
+        executed += steps;
+        if (device->mcu_waiting || device->mcu.is_halt || device->mcu.is_fault || steps == 0) {
+            break;
+        }
+    }
+    if (device->mcu.is_halt || device->mcu.is_fault) {
+        device->mcu_waiting = true;
+    }
 }

@@ -11,6 +11,7 @@
 #include "./inst.h"
 #include "./mmu.h"
 #include "./system.h"
+#include "./cpu_jit.h"
 #include "../Devices/mmio.h"
 #include "../Devices/terminal.h"
 #include "../Devices/interrupt_controller.h"
@@ -21,6 +22,7 @@ typedef struct CPU CPU_t;
 
 #define CPU_PAGE_CACHE_ENTRIES 256U
 #define CPU_PERM_CACHE_ENTRIES 64U
+#define CPU_PAGE_KEY_INVALID UINT64_MAX
 
 typedef struct CPUPageCacheEntry {
     uint64_t key;
@@ -81,6 +83,9 @@ struct CPU {
     uint64_t csr_vector_base;
     uint64_t csr_scratch;
 
+    const CPUJitOps_t *jit_ops;
+    void *jit_state;
+
     void *disk_context;
     CPUDiskSubmitFunction disk_submit;
 
@@ -99,6 +104,7 @@ void reset_cpu(CPU_t *cpu, uint64_t reset_vector);
 void step_cpu(CPU_t *cpu);
 void run_cpu(CPU_t *cpu);
 uint64_t run_cpu_limited(CPU_t *cpu, uint64_t max_steps);
+uint64_t run_cpu_slice(CPU_t *cpu, uint64_t max_steps);
 void cpu_attach_disk(CPU_t *cpu, CPUDiskSubmitFunction submit, void *context);
 void cpu_attach_mmio(CPU_t *cpu, MMIOBus_t *bus);
 bool cpu_mmio_contains(const CPU_t *cpu, uint64_t address, uint64_t length);
@@ -106,5 +112,8 @@ void cpu_attach_terminal(CPU_t *cpu, Terminal_t *terminal);
 void cpu_attach_interrupt_controller(CPU_t *cpu, InterruptController_t *controller);
 bool cpu_memory_read(CPU_t *cpu, uint64_t address, void *destination, uint64_t length);
 bool cpu_memory_write(CPU_t *cpu, uint64_t address, const void *source, uint64_t length);
+bool cpu_guest_read_u64(CPU_t *cpu, uint64_t address, uint64_t *value);
+bool cpu_guest_write_u64(CPU_t *cpu, uint64_t address, uint64_t value);
+bool cpu_guest_probe_fetch(CPU_t *cpu, uint64_t address, uint64_t *value);
 
 #endif // !CPU_H

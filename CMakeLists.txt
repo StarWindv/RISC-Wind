@@ -6,6 +6,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
 set(LLVM_ROOT "" CACHE PATH "LLVM 18 installation prefix (optional)")
+option(WIND_ENABLE_JIT "Enable optional x86-64 copy-patch JIT backend for the emulator" OFF)
 set(WIND_PGO_PROFILE "" CACHE FILEPATH "PGO profile path for Clang (.profdata) or GCC (.gcda directory)")
 if(WIND_PGO_PROFILE)
     if(CMAKE_C_COMPILER_ID MATCHES "Clang")
@@ -73,6 +74,22 @@ add_library(cpu_core STATIC
 )
 target_link_libraries(cpu_core PUBLIC devices image_support)
 
+if(WIND_ENABLE_JIT)
+    if(NOT WIN32 OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+        message(FATAL_ERROR "WIND_ENABLE_JIT currently supports Windows x86-64 hosts only")
+    endif()
+    enable_language(ASM)
+    add_library(cpu_jit STATIC
+        CPU/jit/wind_jit.c
+        CPU/jit/x64_templates.S
+    )
+    target_include_directories(cpu_jit PUBLIC CPU)
+    target_link_libraries(cpu_jit PRIVATE cpu_core)
+    add_executable(jit_test CPU/jit/jit_test.c)
+    target_link_libraries(jit_test PRIVATE cpu_jit cpu_core)
+    add_test(NAME jit_test COMMAND jit_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+endif()
+
 add_library(keyboard_controller STATIC
     Devices/keyboard_controller.c
     Devices/host_keyboard.c
@@ -126,6 +143,10 @@ add_test(NAME io_test COMMAND io_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
 add_executable(emulator CPU/main.c)
 target_link_libraries(emulator PRIVATE cpu_core storage_ssd keyboard_controller)
+if(WIND_ENABLE_JIT)
+    target_compile_definitions(emulator PRIVATE WIND_ENABLE_JIT=1)
+    target_link_libraries(emulator PRIVATE cpu_jit)
+endif()
 
 enable_testing()
 file(MAKE_DIRECTORY "${CMAKE_SOURCE_DIR}/.temp")

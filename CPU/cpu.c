@@ -209,6 +209,19 @@ CPU_ALWAYS_INLINE bool cpu_mmio_range8(const CPU_t *cpu, uint64_t address) {
     return relative < cpu->mmio_size && 8ULL <= cpu->mmio_size - relative;
 }
 
+CPU_ALWAYS_INLINE bool cpu_page_overlaps_mmio(const CPU_t *cpu, uint64_t page_number) {
+    if (cpu->mmio_size == 0) {
+        return false;
+    }
+    uint64_t page_start = page_number << MMU_PAGE_SHIFT;
+    uint64_t page_end = page_start + MMU_PAGE_SIZE;
+    uint64_t mmio_end = cpu->mmio_base + cpu->mmio_size;
+    if (page_end < page_start || mmio_end < cpu->mmio_base) {
+        return true;
+    }
+    return page_start < mmio_end && cpu->mmio_base < page_end;
+}
+
 CPU_ALWAYS_INLINE CPUPageCacheEntry_t *cpu_page_cache_slot(CPU_t *cpu, uint64_t page_number) {
     size_t index = (size_t)((page_number * 0x9E3779B97F4A7C15ULL) >> 56);
     return &cpu->page_cache[index];
@@ -475,7 +488,7 @@ CPU_NOINLINE bool cpu_write_u64_slow(CPU_t *cpu, uint64_t address, uint64_t valu
 CPU_ALWAYS_INLINE bool cpu_fetch_u64(CPU_t *cpu, uint64_t address, uint64_t *value) {
     MMU_t *mmu = &cpu->mmu;
     uint64_t page_number = address >> MMU_PAGE_SHIFT;
-    if (CPU_LIKELY(cpu->exec_page_key == page_number + 1ULL
+    if (CPU_LIKELY(cpu->exec_page_key == page_number
             && cpu->exec_page_version == mmu->region_version
             && !cpu_is_user_mode(cpu)
             && cpu_aligned_page_offset(address)
@@ -487,13 +500,13 @@ CPU_ALWAYS_INLINE bool cpu_fetch_u64(CPU_t *cpu, uint64_t address, uint64_t *val
         return true;
     }
     CPUPageCacheEntry_t *entry = cpu_page_cache_slot(cpu, page_number);
-    if (CPU_LIKELY(entry->key == page_number + 1ULL
+    if (CPU_LIKELY(entry->key == page_number
         && entry->perm_version == mmu->region_version
         && (entry->allow_mask & MMU_PERM_EXECUTE) != 0
         && !cpu_is_user_mode(cpu)
         && cpu_aligned_page_offset(address)
         && !cpu_mmio_range8(cpu, address))) {
-        cpu->exec_page_key = page_number + 1ULL;
+        cpu->exec_page_key = page_number;
         cpu->exec_page_host = entry->host;
         cpu->exec_page_version = mmu->region_version;
         *value = __atomic_load_n(
@@ -513,12 +526,11 @@ CPU_ALWAYS_INLINE bool cpu_fetch_u64(CPU_t *cpu, uint64_t address, uint64_t *val
 CPU_ALWAYS_INLINE bool cpu_data_page_fast(CPU_t *cpu, uint64_t address, uint32_t required, uint8_t **host_out) {
     MMU_t *mmu = &cpu->mmu;
     uint64_t page_number = address >> MMU_PAGE_SHIFT;
-    if (CPU_LIKELY(cpu->data_page_key == page_number + 1ULL
+    if (CPU_LIKELY(cpu->data_page_key == page_number
             && cpu->data_page_version == mmu->region_version
             && (cpu->data_page_allow & required) != 0
             && !cpu_is_user_mode(cpu)
-            && cpu_aligned_page_offset(address)
-            && !cpu_mmio_range8(cpu, address))) {
+            && cpu_aligned_page_offset(address))) {
         *host_out = cpu->data_page_host;
         return true;
     }
@@ -526,7 +538,11 @@ CPU_ALWAYS_INLINE bool cpu_data_page_fast(CPU_t *cpu, uint64_t address, uint32_t
 }
 
 CPU_ALWAYS_INLINE void cpu_data_page_update(CPU_t *cpu, uint64_t page_number, const CPUPageCacheEntry_t *entry) {
-    cpu->data_page_key = page_number + 1ULL;
+    if (CPU_UNLIKELY(cpu_page_overlaps_mmio(cpu, page_number))) {
+        cpu->data_page_key = CPU_PAGE_KEY_INVALID;
+        return;
+    }
+    cpu->data_page_key = page_number;
     cpu->data_page_host = entry->host;
     cpu->data_page_version = cpu->mmu.region_version;
     cpu->data_page_allow = entry->allow_mask;
@@ -565,7 +581,7 @@ CPU_ALWAYS_INLINE bool cpu_read_u64(CPU_t *cpu, uint64_t address, uint64_t *valu
     return ok;
 }
 
-CPU_ALWAYS_INLINE bool cpu_write_u64(CPU_t *cpu, uint64_t address, uint64_t value) {
+CPU_ALWAYS_INLINE bool cpu_write_u64_internal(CPU_t *cpu, uint64_t address, uint64_t value) {
     uint8_t *page = NULL;
     if (CPU_LIKELY(cpu_data_page_fast(cpu, address, MMU_PERM_WRITE, &page))) {
         __atomic_store_n(
@@ -593,6 +609,20 @@ CPU_ALWAYS_INLINE bool cpu_write_u64(CPU_t *cpu, uint64_t address, uint64_t valu
         return true;
     }
     return cpu_write_u64_slow(cpu, address, value);
+}
+
+CPU_ALWAYS_INLINE void cpu_jit_notify_write(CPU_t *cpu, uint64_t address, uint64_t length) {
+    if (CPU_UNLIKELY(cpu->jit_ops != NULL && cpu->jit_ops->notify_write != NULL)) {
+        cpu->jit_ops->notify_write(cpu, address, length);
+    }
+}
+
+CPU_ALWAYS_INLINE bool cpu_write_u64(CPU_t *cpu, uint64_t address, uint64_t value) {
+    bool ok = cpu_write_u64_internal(cpu, address, value);
+    if (CPU_UNLIKELY(ok && cpu->jit_ops != NULL)) {
+        cpu_jit_notify_write(cpu, address, 8ULL);
+    }
+    return ok;
 }
 
 static const uint64_t cpu_immediate_masks[6] = {
@@ -1077,6 +1107,8 @@ bool cpu_init_with_memory(CPU_t *cpu, uint64_t memory_size, uint64_t reset_vecto
         return false;
     }
     memset(cpu, 0, sizeof(CPU_t));
+    cpu->exec_page_key = CPU_PAGE_KEY_INVALID;
+    cpu->data_page_key = CPU_PAGE_KEY_INVALID;
     if (!mmu_init(&cpu->mmu, memory_size)) {
         return false;
     }
@@ -1100,11 +1132,14 @@ void cpu_destroy(CPU_t *cpu) {
     if (cpu == NULL) {
         return;
     }
+    if (cpu->jit_ops != NULL && cpu->jit_ops->detach != NULL) {
+        cpu->jit_ops->detach(cpu);
+    }
     mmu_destroy(&cpu->mmu);
-    cpu->exec_page_key = 0;
+    cpu->exec_page_key = CPU_PAGE_KEY_INVALID;
     cpu->exec_page_host = NULL;
     cpu->exec_page_version = 0;
-    cpu->data_page_key = 0;
+    cpu->data_page_key = CPU_PAGE_KEY_INVALID;
     cpu->data_page_host = NULL;
     cpu->data_page_version = 0;
     cpu->data_page_allow = 0;
@@ -1127,6 +1162,9 @@ void reset_cpu(CPU_t *cpu, uint64_t reset_vector) {
     cpu->csr_fault_addr = 0;
     cpu->csr_vector_base = 0;
     cpu->csr_scratch = 0;
+    if (cpu->jit_ops != NULL && cpu->jit_ops->invalidate != NULL) {
+        cpu->jit_ops->invalidate(cpu);
+    }
 }
 
 void cpu_attach_disk(CPU_t *cpu, CPUDiskSubmitFunction submit, void *context) {
@@ -1143,6 +1181,8 @@ void cpu_attach_mmio(CPU_t *cpu, MMIOBus_t *bus) {
         cpu->mmio_base = MMIO_BASE;
         cpu->mmio_size = MMIO_REGION_SIZE;
     }
+    cpu->exec_page_key = CPU_PAGE_KEY_INVALID;
+    cpu->data_page_key = CPU_PAGE_KEY_INVALID;
 }
 
 bool cpu_mmio_contains(const CPU_t *cpu, uint64_t address, uint64_t length) {
@@ -1253,7 +1293,7 @@ void step_cpu(CPU_t *cpu) {
 #pragma GCC diagnostic ignored "-Wpedantic"
 #endif
 
-uint64_t run_cpu_limited(CPU_t *cpu, uint64_t max_steps) {
+static uint64_t run_cpu_interpreter_limited(CPU_t *cpu, uint64_t max_steps) {
     if (cpu->is_halt) {
         return 0;
     }
@@ -1374,7 +1414,7 @@ handle_invalid:
 #pragma GCC diagnostic pop
 #endif
 #else
-uint64_t run_cpu_limited(CPU_t *cpu, uint64_t max_steps) {
+static uint64_t run_cpu_interpreter_limited(CPU_t *cpu, uint64_t max_steps) {
     uint64_t steps = 0;
     while (!cpu->is_halt) {
         step_cpu(cpu);
@@ -1386,6 +1426,49 @@ uint64_t run_cpu_limited(CPU_t *cpu, uint64_t max_steps) {
     return steps;
 }
 #endif
+
+static CPU_ALWAYS_INLINE uint64_t run_cpu_with_jit(CPU_t *cpu, uint64_t max_steps, bool allow_overshoot) {
+    const CPUJitOps_t *jit_ops = cpu->jit_ops;
+    if (jit_ops == NULL || jit_ops->try_run == NULL) {
+        return run_cpu_interpreter_limited(cpu, max_steps);
+    }
+    uint64_t total = 0;
+    for (;;) {
+        if (cpu->is_halt || cpu->is_fault) {
+            break;
+        }
+        if (max_steps != 0 && total >= max_steps) {
+            break;
+        }
+        uint64_t remaining = max_steps != 0 ? max_steps - total : 0;
+        uint64_t jit_steps = 0;
+        if (jit_ops->try_run(cpu, remaining, allow_overshoot, &jit_steps) && jit_steps > 0) {
+            total += jit_steps;
+            continue;
+        }
+        uint64_t chunk = remaining != 0 && remaining < 64 ? remaining : 64;
+        uint64_t interpreted = run_cpu_interpreter_limited(cpu, chunk);
+        total += interpreted;
+        if (interpreted == 0) {
+            break;
+        }
+    }
+    return total;
+}
+
+uint64_t run_cpu_limited(CPU_t *cpu, uint64_t max_steps) {
+    if (cpu == NULL) {
+        return 0;
+    }
+    return run_cpu_with_jit(cpu, max_steps, false);
+}
+
+uint64_t run_cpu_slice(CPU_t *cpu, uint64_t max_steps) {
+    if (cpu == NULL) {
+        return 0;
+    }
+    return run_cpu_with_jit(cpu, max_steps, true);
+}
 
 void run_cpu(CPU_t *cpu) {
     (void)run_cpu_limited(cpu, 0);
@@ -1423,7 +1506,73 @@ bool cpu_memory_write(CPU_t *cpu, uint64_t address, const void *source, uint64_t
     if (length == 8 && (address & 7ULL) == 0) {
         uint64_t value;
         memcpy(&value, source, sizeof(value));
-        return write_64(&cpu->mmu, address, value);
+        bool ok = write_64(&cpu->mmu, address, value);
+        if (ok) {
+            cpu_jit_notify_write(cpu, address, length);
+        }
+        return ok;
     }
-    return mmu_write_bytes(&cpu->mmu, address, source, length);
+    bool ok = mmu_write_bytes(&cpu->mmu, address, source, length);
+    if (ok) {
+        cpu_jit_notify_write(cpu, address, length);
+    }
+    return ok;
+}
+
+bool cpu_guest_read_u64(CPU_t *cpu, uint64_t address, uint64_t *value) {
+    if (cpu == NULL || value == NULL) {
+        return false;
+    }
+    if (CPU_UNLIKELY(cpu_mmio_range8(cpu, address))) {
+        if (cpu_is_user_mode(cpu) || cpu->mmio == NULL) {
+            cpu_raise_exception(cpu, CPU_VECTOR_MMIO, address);
+            return false;
+        }
+        uint64_t mmio_value = 0;
+        enum MMIOResult result = mmio_bus_read64(cpu->mmio, address, &mmio_value);
+        if (result == MMIO_RESULT_OK) {
+            *value = mmio_value;
+            return true;
+        }
+        cpu_raise_exception(cpu, CPU_VECTOR_MMIO, address);
+        return false;
+    }
+    return cpu_read_u64(cpu, address, value);
+}
+
+bool cpu_guest_write_u64(CPU_t *cpu, uint64_t address, uint64_t value) {
+    if (cpu == NULL) {
+        return false;
+    }
+    if (CPU_UNLIKELY(cpu_mmio_range8(cpu, address))) {
+        if (cpu_is_user_mode(cpu) || cpu->mmio == NULL) {
+            cpu_raise_exception(cpu, CPU_VECTOR_MMIO, address);
+            return false;
+        }
+        enum MMIOResult result = mmio_bus_write64(cpu->mmio, address, value);
+        if (result == MMIO_RESULT_OK) {
+            cpu_jit_notify_write(cpu, address, 8ULL);
+            return true;
+        }
+        cpu_raise_exception(cpu, CPU_VECTOR_MMIO, address);
+        return false;
+    }
+    return cpu_write_u64(cpu, address, value);
+}
+
+bool cpu_guest_probe_fetch(CPU_t *cpu, uint64_t address, uint64_t *value) {
+    if (cpu == NULL || value == NULL) {
+        return false;
+    }
+    if (cpu_mmio_range8(cpu, address)) {
+        return false;
+    }
+    MMU_t *mmu = &cpu->mmu;
+    if (!mmu_is_initialized(mmu) || address > mmu->size || 8ULL > mmu->size - address) {
+        return false;
+    }
+    if (!cpu_permission_allowed(cpu, address, 8ULL, MMU_PERM_EXECUTE)) {
+        return false;
+    }
+    return cpu_fetch_u64(cpu, address, value);
 }

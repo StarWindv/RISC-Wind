@@ -1,6 +1,9 @@
 #include "./boot.h"
 #include "./cpu.h"
 #include "./mmu_io.h"
+#ifdef WIND_ENABLE_JIT
+#include "./jit/wind_jit.h"
+#endif
 #include "../Devices/clock.h"
 #include "../Devices/host_keyboard.h"
 #include "../Devices/interrupt_controller.h"
@@ -170,14 +173,27 @@ int main(int argc, char **argv) {
         ssd_set_completion_callback(ssd, disk_completion_irq, &interrupt_controller);
     }
 
+#ifdef WIND_ENABLE_JIT
+    if (keyboard_controller_has_firmware(&keyboard_controller)) {
+        (void)wind_jit_attach(&keyboard_controller.mcu);
+    }
+    if (!wind_jit_attach(cpu)) {
+        fprintf(stderr, "emulator: JIT unavailable; using interpreter\n");
+    }
+#endif
     uint64_t steps = 0;
+    uint64_t next_keyboard_step = KEYBOARD_MCU_STEP_INTERVAL;
     bool has_keyboard_firmware = keyboard_controller_has_firmware(&keyboard_controller);
     while (!cpu->is_halt) {
-        uint64_t limit = 0;
+        uint64_t keyboard_limit = 0;
         if (has_keyboard_firmware) {
-            uint64_t phase = steps % KEYBOARD_MCU_STEP_INTERVAL;
-            limit = KEYBOARD_MCU_STEP_INTERVAL - phase;
+            if (steps >= next_keyboard_step) {
+                next_keyboard_step += KEYBOARD_MCU_STEP_INTERVAL;
+            }
+            keyboard_limit = next_keyboard_step - steps;
         }
+        uint64_t limit = keyboard_limit;
+        bool limit_shortened_by_max = false;
         if (max_steps != 0) {
             if (steps >= max_steps) {
                 break;
@@ -185,11 +201,17 @@ int main(int argc, char **argv) {
             uint64_t remaining = max_steps - steps;
             if (limit == 0 || remaining < limit) {
                 limit = remaining;
+                limit_shortened_by_max = true;
             }
         }
-        steps += run_cpu_limited(cpu, limit);
-        if (has_keyboard_firmware && (steps % KEYBOARD_MCU_STEP_INTERVAL) == 0) {
+        if (has_keyboard_firmware && !limit_shortened_by_max) {
+            steps += run_cpu_slice(cpu, limit);
+        } else {
+            steps += run_cpu_limited(cpu, limit);
+        }
+        while (has_keyboard_firmware && steps >= next_keyboard_step) {
             keyboard_controller_step(&keyboard_controller, KEYBOARD_MCU_STEP_QUANTUM);
+            next_keyboard_step += KEYBOARD_MCU_STEP_INTERVAL;
         }
         if (max_steps != 0 && steps >= max_steps) {
             break;

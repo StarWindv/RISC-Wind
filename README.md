@@ -36,7 +36,8 @@ ISA、指令编码与系统机制的精确定义见 [`arch-guide.md`](arch-guide
   - [第一个 WindAssembly 程序](#第一个-windassembly-程序)
   - [在完整模拟器上运行程序](#在完整模拟器上运行程序)
     - [1. 生成 BootLoader 镜像](#1-生成-bootloader-镜像)
-    - [2. 准备配置文件和 SSD 镜像](#2-准备配置文件和-ssd-镜像)
+    - [2. 生成键盘控制器固件镜像 (可选)](#2-生成键盘控制器固件镜像-可选)
+    - [3. 准备配置文件和 SSD 镜像](#3-准备配置文件和-ssd-镜像)
   - [CPU 与指令集速览](#cpu-与指令集速览)
     - [寄存器](#寄存器)
     - [指令集分类](#指令集分类)
@@ -99,7 +100,8 @@ ctest --test-dir build --output-on-failure
 - `LLVM_RESOURCE_DIR`: clang 的 `-resource-dir`; 
 - `LLVM_C_INCLUDE_DIR` / `LLVM_C_LIBRARY` / `LLVM_C_DLL`: 旧 `windllc` 使用的 LLVM 18 C API; 
 - `WIND_CLANG`: 编译器集成测试使用的 clang; 
-- `WIND_LLVM_WINDLLC`: 新 LLVM 后端可执行文件路径, 默认指向 `Compiler/llvm/build/windllc-llvm.exe`. 
+- `WIND_LLVM_WINDLLC`: 新 LLVM 后端可执行文件路径, 默认指向 `Compiler/llvm/build/windllc-llvm.exe`; 
+- `WIND_ENABLE_JIT`: 可选开启 x86-64 copy-patch JIT (默认 OFF, 仅 Windows x86-64 主机; 见 `CPU/jit/jit.md`). 
 
 构建产物位于 `build/`, 主要包括: 
 

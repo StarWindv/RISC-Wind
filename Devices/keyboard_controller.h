@@ -38,8 +38,8 @@
 #define KEYBOARD_MCU_MMIO_REGISTER_OUTPUT 0x10ULL
 #define KEYBOARD_MCU_STATUS_EVENT_READY 0x1ULL
 
-#define KEYBOARD_MCU_STEP_INTERVAL 64U
-#define KEYBOARD_MCU_STEP_QUANTUM 8U
+#define KEYBOARD_MCU_STEP_INTERVAL 4096U
+#define KEYBOARD_MCU_STEP_QUANTUM 512U
 
 struct KeyboardController {
     uint8_t output_fifo[KEYBOARD_OUTPUT_FIFO_CAPACITY];
@@ -56,6 +56,7 @@ struct KeyboardController {
     uint64_t host_tail;
 
     bool has_firmware;
+    bool mcu_waiting;
     CPU_t mcu;
     MMIOBus_t mcu_bus;
 };
