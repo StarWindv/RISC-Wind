@@ -189,6 +189,8 @@ class Builder:
             os.environ.get("WIND_PICOLIBC_BUILD", str(DEFAULT_PICOLIBC_BUILD))
         ).resolve()
         self._picolibc_platform_objects: list[Path] | None = None
+        self._picolibc_ready = False
+        self._meson_command: list[str] | None = None
         self._host_m2: Path | None = None
 
     def compile_c(self, source: Path, output: Path, extra_llc: list[str] | None = None) -> None:
@@ -221,6 +223,7 @@ class Builder:
         run([self.windasm, "-c", str(asm_path), "-o", str(output)])
 
     def compile_wind_c(self, source: Path, output: Path) -> None:
+        self.ensure_picolibc_build()
         stem = output.stem
         ll_path = self.toolchain_dir / f"{stem}.ll"
         asm_path = self.toolchain_dir / f"{stem}.s"
@@ -324,50 +327,93 @@ class Builder:
         ])
         return bootloader, keyboard
 
-    def find_meson(self) -> str | None:
-        candidates = [
+    def _command_works(self, command: list[str], *extra: str) -> bool:
+        try:
+            result = subprocess.run(
+                [*command, *extra],
+                cwd=ROOT,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            return False
+        return result.returncode == 0
+
+    def find_meson_command(self) -> list[str] | None:
+        if self._meson_command is not None:
+            return self._meson_command
+        override = os.environ.get("WIND_MESON")
+        if override:
+            self._meson_command = [override]
+            return self._meson_command
+        for name in ["meson", "meson.exe"]:
+            found = shutil.which(name)
+            if found and self._command_works([found], "--version"):
+                self._meson_command = [found]
+                return self._meson_command
+        for candidate in [
             ROOT / ".temp" / "meson-venv" / "Scripts" / "meson.exe",
             ROOT / ".temp" / "meson-venv" / "bin" / "meson",
-        ]
-        return find_optional_tool("WIND_MESON", ["meson"], candidates)
+        ]:
+            if candidate.exists() and self._command_works([str(candidate)], "--version"):
+                self._meson_command = [str(candidate)]
+                return self._meson_command
+        python_candidates: list[str] = []
+        for value in [os.environ.get("WIND_MESON_PYTHON"), sys.executable]:
+            if value:
+                python_candidates.append(value)
+        for name in ["python", "python3"]:
+            found = shutil.which(name)
+            if found:
+                python_candidates.append(found)
+        for path in [
+            ROOT / ".temp" / "meson-venv" / "Scripts" / "python.exe",
+            ROOT / ".temp" / "meson-venv" / "bin" / "python",
+        ]:
+            if path.exists():
+                python_candidates.append(str(path))
+        for python in python_candidates:
+            command = [python, "-m", "mesonbuild.mesonmain"]
+            if self._command_works(command, "--version"):
+                self._meson_command = command
+                return self._meson_command
+        return None
 
-    def ensure_picolibc_build(self) -> Path:
-        libc_archive = self.picolibc_build / "libc.a"
-        fallback_archive = self.picolibc_build / "libos" / "fallback" / "libos-fallback.a"
-        if libc_archive.exists() and fallback_archive.exists():
-            return self.picolibc_build
-        if not PICOLIBC_DIR.exists():
-            raise SystemExit(
-                "wdos build: .repos/picolibc is missing; picolibc is required for the guest toolchain"
+    def ensure_meson_command(self) -> list[str] | None:
+        command = self.find_meson_command()
+        if command is not None:
+            return command
+        venv_dir = ROOT / ".temp" / "meson-venv"
+        venv_dir.parent.mkdir(parents=True, exist_ok=True)
+        print(f"wdos build: meson not found; preparing {venv_dir} ...")
+        if not venv_dir.exists():
+            result = subprocess.run([sys.executable, "-m", "venv", str(venv_dir)], cwd=ROOT)
+            if result.returncode != 0:
+                return None
+        venv_python = venv_dir / ("Scripts" if os.name == "nt" else "bin") / (
+            "python.exe" if os.name == "nt" else "python"
+        )
+        module_command = [str(venv_python), "-m", "mesonbuild.mesonmain"]
+        if not self._command_works(module_command, "--version"):
+            result = subprocess.run(
+                [
+                    str(venv_python),
+                    "-m",
+                    "pip",
+                    "install",
+                    "--disable-pip-version-check",
+                    "meson",
+                ],
+                cwd=ROOT,
             )
-        if not (self.picolibc_build / "build.ninja").exists():
-            meson = self.find_meson()
-            if meson is None:
-                raise SystemExit(
-                    "wdos build: cannot find meson to build picolibc (set WIND_MESON)"
-                )
-            env = os.environ.copy()
-            env.update({
-                "WIND_CLANG": self.clang,
-                "WIND_LLVM_WINDLLC": self.windllc,
-                "WIND_WINDASM": self.windasm,
-                "WIND_WINDLD": self.windld,
-                "WIND_PICOLIBC_BUILD": str(self.picolibc_build),
-            })
-            setup = [
-                meson,
-                "setup",
-                str(self.picolibc_build),
-                str(PICOLIBC_DIR),
-                "--cross-file", str(PICOLIBC_DIR / "scripts" / "cross-wind.txt"),
-                *PICOLIBC_MESON_OPTIONS,
-            ]
-            run(setup, cwd=ROOT, env=env)
-        meson = self.find_meson()
-        if meson is None:
-            raise SystemExit(
-                "wdos build: cannot find meson to compile picolibc (set WIND_MESON)"
-            )
+            if result.returncode != 0:
+                return None
+        if self._command_works(module_command, "--version"):
+            self._meson_command = module_command
+            return self._meson_command
+        return None
+
+    def meson_environment(self) -> dict[str, str]:
         env = os.environ.copy()
         env.update({
             "WIND_CLANG": self.clang,
@@ -376,9 +422,41 @@ class Builder:
             "WIND_WINDLD": self.windld,
             "WIND_PICOLIBC_BUILD": str(self.picolibc_build),
         })
-        run([meson, "compile", "-C", str(self.picolibc_build)], cwd=ROOT, env=env)
+        return env
+
+    def ensure_picolibc_build(self) -> Path:
+        if self._picolibc_ready:
+            return self.picolibc_build
+        libc_archive = self.picolibc_build / "libc.a"
+        fallback_archive = self.picolibc_build / "libos" / "fallback" / "libos-fallback.a"
+        if libc_archive.exists() and fallback_archive.exists():
+            self._picolibc_ready = True
+            return self.picolibc_build
+        if not PICOLIBC_DIR.exists():
+            raise SystemExit(
+                "wdos build: .repos/picolibc is missing; picolibc is required for the guest toolchain"
+            )
+        meson = self.ensure_meson_command()
+        if meson is None:
+            raise SystemExit(
+                "wdos build: cannot find meson to build picolibc "
+                "(install Meson/Ninja or set WIND_MESON / WIND_MESON_PYTHON)"
+            )
+        env = self.meson_environment()
+        if not (self.picolibc_build / "build.ninja").exists():
+            setup = [
+                *meson,
+                "setup",
+                str(self.picolibc_build),
+                str(PICOLIBC_DIR),
+                "--cross-file", str(PICOLIBC_DIR / "scripts" / "cross-wind.txt"),
+                *PICOLIBC_MESON_OPTIONS,
+            ]
+            run(setup, cwd=ROOT, env=env)
+        run([*meson, "compile", "-C", str(self.picolibc_build)], cwd=ROOT, env=env)
         if not libc_archive.exists() or not fallback_archive.exists():
             raise SystemExit("wdos build: picolibc build did not produce expected archives")
+        self._picolibc_ready = True
         return self.picolibc_build
 
     def build_picolibc_platform(self) -> list[Path]:
