@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include "../../../Firmware/FileSystem/ext2.h"
 
-#define WDOS_VERSION_STRING "wdos 0.1"
+#define WDOS_VERSION_STRING "\x1b[96mWind Disk Operating System 0.0.1\x1b[0m\n"
 #define WDOS_KERNEL_STACK_TOP 0x500000ULL
 #define WDOS_PROGRAM_BASE 0x600000ULL
 #define WDOS_PROGRAM_STACK_RESERVE 0x100000ULL

@@ -33,7 +33,7 @@ uint64_t wdos_mmio_base(void) {
 }
 
 void wdos_kernel_trap_fatal(void) {
-    wdos_console_puts("\nwdos: fatal kernel trap\n");
+    wdos_console_puts("\n[WDOS] fatal kernel trap\n");
     wdos_halt();
 }
 
@@ -79,7 +79,7 @@ long entry(void) {
         wdos_mmio_base_value
     );
     if (probe_result != EXT2_OK) {
-        wdos_output_puts(&wdos_shell.output, "wdos: no usable disk volume (");
+        wdos_output_puts(&wdos_shell.output, "[WDOS] no usable disk volume (");
         wdos_output_puts(&wdos_shell.output, wdos_result_string(probe_result));
         wdos_output_puts(&wdos_shell.output, ")\n");
     } else {
@@ -89,7 +89,7 @@ long entry(void) {
             char line[256];
             WdosBuffer buffer;
             wdos_buffer_init(&buffer, line, sizeof(line));
-            wdos_buffer_append_str(&buffer, "wdos: mounted ext2 volume '");
+            wdos_buffer_append_str(&buffer, "[WDOS] mounted ext2 volume '");
             wdos_buffer_append_str(&buffer, wdos_volume.volume_name);
             wdos_buffer_append_str(&buffer, "' with ");
             wdos_buffer_append_uint(&buffer, wdos_volume.free_blocks_count);
@@ -98,7 +98,7 @@ long entry(void) {
             wdos_buffer_append_str(&buffer, " free inodes\n");
             wdos_output_write(&wdos_shell.output, buffer.data, buffer.length);
         } else {
-            wdos_output_puts(&wdos_shell.output, "wdos: no ext2 filesystem on volume (run 'format' to create one)\n");
+            wdos_output_puts(&wdos_shell.output, "[WDOS] no ext2 filesystem on volume (run 'format' to create one)\n");
         }
     }
 
