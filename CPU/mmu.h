@@ -57,6 +57,7 @@ struct MMU {
     bool lock_initialized;
     MMURegion_t regions[MMU_MAX_REGIONS];
     size_t region_count;
+    uint32_t region_version;
 };
 
 bool mmu_init(MMU_t *mmu, uint64_t size);

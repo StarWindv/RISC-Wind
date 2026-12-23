@@ -130,6 +130,7 @@ bool mmu_init(MMU_t *mmu, uint64_t size) {
     }
     memset(mmu, 0, sizeof(*mmu));
     mmu->size = size;
+    mmu->region_version = 1;
     InitializeCriticalSection(&mmu->page_lock);
     mmu->lock_initialized = true;
     return true;
@@ -163,6 +164,7 @@ void mmu_destroy(MMU_t *mmu) {
     mmu->page_count = 0;
     mmu->size = 0;
     mmu->region_count = 0;
+    mmu->region_version = 0;
 }
 
 void mmu_read_bytes(const MMU_t *mmu, uint64_t address, void *destination, uint64_t length) {
@@ -225,12 +227,14 @@ bool mmu_add_region(MMU_t *mmu, uint64_t start, uint64_t length, uint32_t permis
     region->length = length;
     region->permissions = permissions;
     mmu->region_count++;
+    mmu->region_version++;
     return true;
 }
 
 void mmu_clear_regions(MMU_t *mmu) {
-    if (mmu != NULL) {
+    if (mmu != NULL && mmu->region_count != 0) {
         mmu->region_count = 0;
+        mmu->region_version++;
     }
 }
 

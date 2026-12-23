@@ -171,11 +171,24 @@ int main(int argc, char **argv) {
     }
 
     uint64_t steps = 0;
+    bool has_keyboard_firmware = keyboard_controller_has_firmware(&keyboard_controller);
     while (!cpu->is_halt) {
-        step_cpu(cpu);
-        steps++;
-        if (keyboard_controller_has_firmware(&keyboard_controller)
-            && (steps % KEYBOARD_MCU_STEP_INTERVAL) == 0) {
+        uint64_t limit = 0;
+        if (has_keyboard_firmware) {
+            uint64_t phase = steps % KEYBOARD_MCU_STEP_INTERVAL;
+            limit = KEYBOARD_MCU_STEP_INTERVAL - phase;
+        }
+        if (max_steps != 0) {
+            if (steps >= max_steps) {
+                break;
+            }
+            uint64_t remaining = max_steps - steps;
+            if (limit == 0 || remaining < limit) {
+                limit = remaining;
+            }
+        }
+        steps += run_cpu_limited(cpu, limit);
+        if (has_keyboard_firmware && (steps % KEYBOARD_MCU_STEP_INTERVAL) == 0) {
             keyboard_controller_step(&keyboard_controller, KEYBOARD_MCU_STEP_QUANTUM);
         }
         if (max_steps != 0 && steps >= max_steps) {

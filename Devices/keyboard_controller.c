@@ -430,7 +430,5 @@ void keyboard_controller_step(KeyboardController_t *device, uint64_t max_instruc
     if (device == NULL || !device->has_firmware) {
         return;
     }
-    for (uint64_t index = 0; index < max_instructions && !device->mcu.is_halt; index++) {
-        step_cpu(&device->mcu);
-    }
+    (void)run_cpu_limited(&device->mcu, max_instructions);
 }

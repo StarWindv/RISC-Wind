@@ -19,6 +19,26 @@
 struct CPU;
 typedef struct CPU CPU_t;
 
+#define CPU_PAGE_CACHE_ENTRIES 256U
+#define CPU_PERM_CACHE_ENTRIES 64U
+
+typedef struct CPUPageCacheEntry {
+    uint64_t key;
+    uint8_t *host;
+    uint32_t perm_version;
+    uint8_t allow_mask;
+    uint8_t deny_mask;
+} CPUPageCacheEntry_t;
+
+typedef struct CPUPermCacheEntry {
+    uint64_t key;
+    uint32_t version;
+    uint8_t allow_mask;
+    uint8_t deny_mask;
+    uint8_t user_allow_mask;
+    uint8_t user_deny_mask;
+} CPUPermCacheEntry_t;
+
 typedef bool (*CPUDiskSubmitFunction)(
     void *context,
     enum DiskOp operation,
@@ -39,7 +59,16 @@ enum CPUFault {
 
 struct CPU {
     uint64_t reg_s[16];
+    uint64_t exec_page_key;
+    uint8_t *exec_page_host;
+    uint32_t exec_page_version;
+    uint64_t data_page_key;
+    uint8_t *data_page_host;
+    uint32_t data_page_version;
+    uint8_t  data_page_allow;
     MMU_t    mmu;
+    CPUPageCacheEntry_t page_cache[CPU_PAGE_CACHE_ENTRIES];
+    CPUPermCacheEntry_t perm_cache[CPU_PERM_CACHE_ENTRIES];
     bool     is_halt;
     bool     is_fault;
     enum CPUFault fault;
@@ -56,6 +85,8 @@ struct CPU {
     CPUDiskSubmitFunction disk_submit;
 
     MMIOBus_t *mmio;
+    uint64_t mmio_base;
+    uint64_t mmio_size;
     Terminal_t *terminal;
     InterruptController_t *interrupt_controller;
 };
