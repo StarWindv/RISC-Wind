@@ -311,7 +311,7 @@ class Builder:
         bootloader = self.out_dir / "bootloader.img"
         run([
             self.windasm,
-            str(BOOT_DIR / "bootloader.asm"),
+            str(BOOT_DIR / "msgboot.asm"),
             "-o", str(bootloader),
             "-e", "start",
         ])

@@ -4,25 +4,28 @@
 像真实环境一样的交互式编程/使用环境: 自带 ext2 文件系统驱动、交互式 Shell, 并能从磁盘加载运行
 `RWINDIMG` 程序, 而不必每次把测试程序重新交叉编译进启动镜像.
 
+> 虽然也许没那么真实,<br>
+> 但是起码可以让我们以一种很复古的方式把系统跑起来
+
 ## 1. 目录结构
 
-| 路径                                     | 内容                                                      |
-|------------------------------------------|-----------------------------------------------------------|
-| `Examples/wdos/wdos.ld`                  | wdos 内核链接脚本                                         |
-| `Examples/wdos/app.ld`                   | wdos 可执行程序的链接脚本                                 |
-| `Examples/wdos/m2.ld`                    | 链接 M2libc 的 M2-Planet 程序链接脚本                     |
-| `Examples/wdos/build.py`                 | 一键构建内核、示例程序、guest 工具链与固件并打包 SSD 镜像 |
-| `Examples/wdos/kernel/`                  | 内核 C 源码 (Shell、命令、控制台、程序加载器、磁盘对接等) |
-| `Examples/wdos/runtime/wdos_runtime.asm` | trap 向量入口、程序切换辅助、trap/CSR 包装                |
-| `Examples/wdos/runtime/app_crt0.asm`     | 普通 C 程序启动桩 (`_start`)                              |
-| `Examples/wdos/runtime/m2_crt0.asm`      | 不依赖 M2libc 的 M2 程序最小启动桩                        |
-| `Examples/wdos/runtime/program_syscall.asm` | 普通 C 程序的 `wdos_syscall` 包装                     |
-| `Examples/wdos/libc/`                    | picolibc 的 wdos 平台层与启动/链接脚本                    |
-| `Examples/wdos/include/wdos_abi.h`       | 程序侧 syscall ABI 常量与约定                             |
-| `Examples/wdos/examples/`                | 镜像内示例源码 (`hello.c`, `tiny.c`)                      |
-| `Examples/wdos/programs/`                | 示例程序 (`hello.c`, `status.c`, `fault.c`)               |
-| `Examples/wdos/tools/`                   | 宿主工具 `wdos_mkimage` 与 `wdos_put` 的 C 源码           |
-| `Examples/wdos/tests/`                   | 集成测试脚本 (`wdos_test.cmake` 与三份会话输入)           |
+| 路径                                        | 内容                                                      |
+|---------------------------------------------|-----------------------------------------------------------|
+| `Examples/wdos/wdos.ld`                     | wdos 内核链接脚本                                         |
+| `Examples/wdos/app.ld`                      | wdos 可执行程序的链接脚本                                 |
+| `Examples/wdos/m2.ld`                       | 链接 M2libc 的 M2-Planet 程序链接脚本                     |
+| `Examples/wdos/build.py`                    | 一键构建内核、示例程序、guest 工具链与固件并打包 SSD 镜像 |
+| `Examples/wdos/kernel/`                     | 内核 C 源码 (Shell、命令、控制台、程序加载器、磁盘对接等) |
+| `Examples/wdos/runtime/wdos_runtime.asm`    | trap 向量入口、程序切换辅助、trap/CSR 包装                |
+| `Examples/wdos/runtime/app_crt0.asm`        | 普通 C 程序启动桩 (`_start`)                              |
+| `Examples/wdos/runtime/m2_crt0.asm`         | 不依赖 M2libc 的 M2 程序最小启动桩                        |
+| `Examples/wdos/runtime/program_syscall.asm` | 普通 C 程序的 `wdos_syscall` 包装                         |
+| `Examples/wdos/libc/`                       | picolibc 的 wdos 平台层与启动/链接脚本                    |
+| `Examples/wdos/include/wdos_abi.h`          | 程序侧 syscall ABI 常量与约定                             |
+| `Examples/wdos/examples/`                   | 镜像内示例源码 (`hello.c`, `tiny.c`)                      |
+| `Examples/wdos/programs/`                   | 示例程序 (`hello.c`, `status.c`, `fault.c`)               |
+| `Examples/wdos/tools/`                      | 宿主工具 `wdos_mkimage` 与 `wdos_put` 的 C 源码           |
+| `Examples/wdos/tests/`                      | 集成测试脚本 (`wdos_test.cmake` 与三份会话输入)           |
 
 wdos 使用两个独立提取的驱动库:
 
@@ -50,12 +53,12 @@ wdos 启动后:
 
 内核内存布局 (`wdos.ld` 固定):
 
-| 区域       | 地址                                      |
-|------------|-------------------------------------------|
-| 内核代码   | `0x10000` 起                              |
-| 内核数据   | `0x300000` 起                             |
-| 内核 BSS   | `0x340000` 起                             |
-| 内核栈顶   | `0x500000` (向下增长)                     |
+| 区域       | 地址                                       |
+|------------|--------------------------------------------|
+| 内核代码   | `0x10000` 起                               |
+| 内核数据   | `0x300000` 起                              |
+| 内核 BSS   | `0x340000` 起                              |
+| 内核栈顶   | `0x500000` (向下增长)                      |
 | 程序装载区 | `0x600000` 起, 到 `memory_size - 0x100000` |
 | 程序栈     | 内存顶端 (保留 `0x100000`), 向下增长       |
 

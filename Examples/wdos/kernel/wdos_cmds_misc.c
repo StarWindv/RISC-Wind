@@ -83,7 +83,7 @@ int wdos_cmd_history(WdosShell *shell, int argc, char **argv) {
 int wdos_cmd_cls(WdosShell *shell, int argc, char **argv) {
     (void)argc;
     (void)argv;
-    wdos_output_puts(&shell->output, "\x1b[2J\x1b[H");
+    wdos_output_puts(&shell->output, "\x1b[2J\x1b[H\x1b[3J");
     return 0;
 }
 

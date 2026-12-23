@@ -19,7 +19,7 @@ ISA、指令编码与系统机制的精确定义见 [`arch-guide.md`](arch-guide
 
 ---
 
-> 如果有对 libc 的需求, 为什么不看看[这个](https://github.com/starwindv/picolibc-wind)呢?<br>
+> 如果有对 libc 的需求, 为什么不看看[它](https://github.com/starwindv/picolibc-wind)呢?<br>
 > 这是我们修改过的[picolibc](https://github.com/picolibc/picolibc), 还附带了软浮点支持 (Wind 还没有 FPR)
 
 ---
@@ -74,7 +74,7 @@ ISA、指令编码与系统机制的精确定义见 [`arch-guide.md`](arch-guide
 | `Image/`         | `RWINDIMG`/`RWINDOBJ` 格式定义与镜像文件读取                                                                                                                                            |
 | `Firmware/`      | 固件与驱动: `BootLoader/` (汇编版 BootLoader 及测试)、`Keyboard/` (键盘控制器固件与 `wind_kbd.asm`)、`FileSystem/` (独立 ext2 驱动与测试)、`Disk/` (`TRAP DISK` 驱动库 `wind_disk.asm`) |
 | `Lib/`           | 通用汇编库 `wind_macros.asm` 与终端 I/O 库 `wind_io.asm`                                                                                                                                |
-| `Examples/`      | 示例 (`fib30.asm`、`fib30.c`、`io_demo.c`、`kbd_demo.asm`、`kbd_echo.c`) 与磁盘操作系统 `wdos/` (内核、示例程序、guest 工具链与 picolibc 平台层、宿主打包工具、测试)                   |
+| `Examples/`      | 示例 (`fib30.asm`、`fib30.c`、`io_demo.c`、`kbd_demo.asm`、`kbd_echo.c`) 与磁盘操作系统 `wdos/` (内核、示例程序、guest 工具链与 picolibc 平台层、宿主打包工具、测试)                    |
 | `Compiler/`      | C ABI 文档与旧栈机式后端 `windllc`                                                                                                                                                      |
 | `Compiler/llvm/` | LLVM 18 out-of-tree 目标后端 `windllc-llvm`                                                                                                                                             |
 | `arch-guide.md`  | 权威架构与指令集文档                                                                                                                                                                    |
