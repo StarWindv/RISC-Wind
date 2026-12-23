@@ -95,7 +95,7 @@ long entry(void) {
             wdos_buffer_append_uint(&buffer, wdos_volume.free_blocks_count);
             wdos_buffer_append_str(&buffer, " free blocks, ");
             wdos_buffer_append_uint(&buffer, wdos_volume.free_inodes_count);
-            wdos_buffer_append_str(&buffer, " free inodes\n");
+            wdos_buffer_append_str(&buffer, " free inodes\n\n");
             wdos_output_write(&wdos_shell.output, buffer.data, buffer.length);
         } else {
             wdos_output_puts(&wdos_shell.output, "[WDOS] no ext2 filesystem on volume (run 'format' to create one)\n");

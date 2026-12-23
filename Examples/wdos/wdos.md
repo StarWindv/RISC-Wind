@@ -300,3 +300,4 @@ ctest --test-dir build -R wdos_test --output-on-failure
   `wdos_mkimage --volume-blocks` 在制作镜像时决定;
 - 终端输出不解析光标控制序列, 但会原样转发 ANSI 序列 (`cls` / Ctrl+L 发送清屏序列);
 - 文件时间戳未实现 (inode 时间字段保持 0).
+
