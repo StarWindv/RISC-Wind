@@ -385,6 +385,7 @@ int main(void) {
         "    TRAP SOFT\n"
         "    ERET\n"
         "    HALT\n"
+        "    TRAP WAIT\n"
         "@[set_locate(target=0x200)]\n"
         "@[code(user=true)]\n"
         "user_start:\n"
@@ -431,7 +432,7 @@ int main(void) {
                     && read_le32(seg3 + IMAGE_SEGMENT_OFFSET_FLAGS) == (IMAGE_FLAG_READ | IMAGE_FLAG_WRITE | IMAGE_FLAG_USER | IMAGE_FLAG_BSS),
                 "code/data user permissions map to image flags"
             );
-            if (seg0_offset + seg0_length <= system_size && seg0_length >= 6 * 8) {
+            if (seg0_offset + seg0_length <= system_size && seg0_length >= 7 * 8) {
                 const uint8_t *code = system_image + seg0_offset;
                 test_check(
                     read_le64(code + 0x00) == MK_SYSTEM(SYSTEM_CSR_SET, CPU_CSR_SCRATCH, NR1)
@@ -439,8 +440,9 @@ int main(void) {
                         && read_le64(code + 0x10) == MK_SYSTEM(SYSTEM_CSR_XCHG, CPU_CSR_SCRATCH, TPR)
                         && read_le64(code + 0x18) == MK_TRAP(TRAP, SOFT, 0, 0, 0, 0)
                         && read_le64(code + 0x20) == MK_SYSTEM(SYSTEM_ERET, 0, 0)
-                        && read_le64(code + 0x28) == MK_INST(NORMAL, BASE, HALT, 0, 0, 0, 0, 0),
-                    "assembler encodes CSR, TRAP SOFT and ERET"
+                        && read_le64(code + 0x28) == MK_INST(NORMAL, BASE, HALT, 0, 0, 0, 0, 0)
+                        && read_le64(code + 0x30) == MK_TRAP(TRAP, WAIT, 0, 0, 0, 0),
+                    "assembler encodes CSR, TRAP SOFT, ERET, HALT and TRAP WAIT"
                 );
             } else {
                 test_check(false, "system test code segment payload within image");
@@ -476,6 +478,7 @@ int main(void) {
     expect_assembly_failure("invalid code user value", "@[code(user=maybe)]\nHALT\n");
     expect_assembly_failure("invalid permission letter", "@[data(permission=\"rz\")]\n");
     expect_assembly_failure("SOFT trap with disk operands", "TRAP SOFT, READ_D, NR1, NR2 NR3\n");
+    expect_assembly_failure("WAIT trap with operands", "TRAP WAIT, READ_D, NR1, NR2 NR3\n");
     expect_assembly_failure("export not followed by label", "@[export]\nHALT\n");
     expect_assembly_failure("export not immediately above label", "@[export]\n\nstart:\nHALT\n");
     expect_assembly_failure("export at end of file", "HALT\n@[export]\n");

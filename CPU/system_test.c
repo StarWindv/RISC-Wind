@@ -122,6 +122,10 @@ static uint64_t trap_soft_inst(void) {
     return MK_TRAP(TRAP, SOFT, 0, 0, 0, 0);
 }
 
+static uint64_t trap_wait_inst(void) {
+    return MK_TRAP(TRAP, WAIT, 0, 0, 0, 0);
+}
+
 static uint64_t eret_inst(void) {
     return MK_SYSTEM(SYSTEM_ERET, 0, 0);
 }
@@ -534,6 +538,84 @@ static void test_interrupt_delivery(void) {
 
     cpu_attach_interrupt_controller(cpu, NULL);
     cpu_attach_mmio(cpu, NULL);
+    free_cpu(cpu);
+}
+
+static void test_trap_wait(void) {
+    CPU_t *cpu = new_cpu();
+    InterruptController_t controller;
+    intc_init(&controller);
+    cpu_attach_interrupt_controller(cpu, &controller);
+    __atomic_store_n(&controller.enable, 1ULL << INTC_LINE_KEYBOARD, __ATOMIC_RELEASE);
+    __atomic_store_n(&controller.pending, 0, __ATOMIC_RELEASE);
+
+    reset_cpu(cpu, 0x100);
+    must_write_word(cpu, 0x100, trap_wait_inst());
+    must_write_word(cpu, 0x108, scalar_add_imm(NRA, 1, NRA));
+    must_write_word(cpu, 0x110, halt_inst());
+    cpu->reg_s[NRA] = 0;
+    uint64_t waited = run_cpu_limited(cpu, 100);
+    test_check(
+        !cpu->is_fault && !cpu->is_halt && cpu->is_waiting
+            && cpu->reg_s[NIP] == 0x108ULL
+            && cpu->reg_s[NRA] == 0
+            && waited == 1,
+        "TRAP WAIT suspends execution without consuming further steps"
+    );
+
+    intc_raise(&controller, INTC_LINE_KEYBOARD);
+    uint64_t resumed = run_cpu_limited(cpu, 100);
+    test_check(
+        !cpu->is_fault && cpu->is_halt && !cpu->is_waiting
+            && cpu->reg_s[NRA] == 1ULL
+            && cpu->csr_cause == 0
+            && resumed == 2,
+        "pending interrupt wakes TRAP WAIT without trap when IE is clear"
+    );
+
+    reset_cpu(cpu, 0x100);
+    __atomic_store_n(&controller.pending, 0, __ATOMIC_RELEASE);
+    cpu->csr_vector_base = 0x3000ULL;
+    set_vector(cpu, 0x3000ULL, CPU_VECTOR_KEYBOARD_INTERRUPT, 0x400ULL);
+    must_write_word(cpu, 0x100, csr_inst(SYSTEM_CSR_SET, CPU_CSR_STATUS, NR1));
+    must_write_word(cpu, 0x108, trap_wait_inst());
+    must_write_word(cpu, 0x110, scalar_add_imm(NRA, 1, NRA));
+    must_write_word(cpu, 0x118, halt_inst());
+    must_write_word(cpu, 0x400, halt_inst());
+    cpu->reg_s[NR1] = CPU_STATUS_IE;
+    cpu->reg_s[NRA] = 0;
+    uint64_t armed = run_cpu_limited(cpu, 100);
+    test_check(
+        !cpu->is_fault && !cpu->is_halt && cpu->is_waiting
+            && cpu->reg_s[NIP] == 0x110ULL
+            && armed == 2,
+        "TRAP WAIT waits after enabling global interrupts"
+    );
+    intc_raise(&controller, INTC_LINE_KEYBOARD);
+    uint64_t delivered = run_cpu_limited(cpu, 100);
+    test_check(
+        !cpu->is_fault && cpu->is_halt && !cpu->is_waiting
+            && cpu->reg_s[NRA] == 0
+            && cpu->csr_epc == 0x110ULL
+            && cpu->csr_cause == (CPU_CAUSE_INTERRUPT | CPU_VECTOR_KEYBOARD_INTERRUPT)
+            && delivered == 1,
+        "waking TRAP WAIT delivers interrupt when IE is set"
+    );
+
+    reset_cpu(cpu, 0x100);
+    cpu->csr_vector_base = 0x3000ULL;
+    set_vector(cpu, 0x3000ULL, CPU_VECTOR_ILLEGAL_INSTRUCTION, 0x400ULL);
+    must_write_word(cpu, 0x100, MK_TRAP(TRAP, WAIT, 0, 0, NR1, 0));
+    must_write_word(cpu, 0x400, halt_inst());
+    run_cpu(cpu);
+    test_check(
+        !cpu->is_fault && cpu->is_halt
+            && cpu->csr_cause == CPU_VECTOR_ILLEGAL_INSTRUCTION
+            && cpu->csr_epc == 0x100ULL,
+        "TRAP WAIT rejects nonzero reserved fields"
+    );
+
+    cpu_attach_interrupt_controller(cpu, NULL);
     free_cpu(cpu);
 }
 
@@ -1300,6 +1382,7 @@ int main(void) {
     test_double_fault_and_invalid_csr();
     test_privilege_and_user_memory();
     test_interrupt_delivery();
+    test_trap_wait();
     test_memory_cache_paths();
     test_cache_permission_consistency();
 

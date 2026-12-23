@@ -20,14 +20,19 @@ enum InterruptLine {
     INTC_LINE_KEYBOARD = 3,
 };
 
+typedef void (*InterruptNotifyFunction)(void *context);
+
 struct InterruptController {
     uint64_t pending;
     uint64_t enable;
+    InterruptNotifyFunction notify;
+    void *notify_context;
 };
 typedef struct InterruptController InterruptController_t;
 
 bool intc_init(InterruptController_t *controller);
 MMIODevice_t intc_mmio(InterruptController_t *controller);
+void intc_set_notify(InterruptController_t *controller, InterruptNotifyFunction notify, void *context);
 void intc_raise(InterruptController_t *controller, uint32_t line);
 bool intc_get_pending_line(const InterruptController_t *controller, uint32_t *line);
 

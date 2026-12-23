@@ -187,6 +187,15 @@ TRAP SOFT "Software Trap", 无操作数的显式软件陷阱:
      它是通用 CPU 软件陷阱, 不绑定任何操作系统的 syscall 约定;
      需要跳过 trap 的软件自行把 EPC 增加 8
 
+TRAP WAIT "Wait For Interrupt", 无操作数的等待操作:
+     "TRAP WAIT"
+     若当前存在 INTC PENDING & ENABLE 中断则不等待, 否则 CPU 进入等待状态:
+     停止取指执行, 不消耗指令步数, 模拟器主循环休眠并继续驱动外设
+     任一 enabled pending interrupt 出现时唤醒 CPU, 从 TRAP WAIT 的下一条指令继续;
+     若 STATUS.IE=1, 唤醒后在下一条指令边界按正常中断流程进入 handler;
+     若 STATUS.IE=0, 直接继续执行下一条指令, 不进入 trap handler
+     TRAP WAIT 本身不修改 CSR, 不产生同步异常, 保留位非零视为非法指令异常
+
 ---
 
 ### 1.6 统计
@@ -357,6 +366,7 @@ SWAR      : [UNPLANED]
 实模式/保护模式: 采用最小通用两级特权模型 Supervisor / User, 语义见 2.10.
     CPU 不定义操作系统或 syscall 编号; 特权机制只提供通用 CSR/trap/MMU 隔离能力.
 HALT: 永久停机, 拦截后续取指; 当前设计不因中断唤醒 HALT.
+需要等待中断并可恢复执行时使用 TRAP WAIT, 见 1.5 与 2.10.
 
 [UNSTABLE] 以下为 不确定/不稳定 的设计思路:
  - BooterLoader: 负责初始化内存, 加载 BootLoader 和配置信息
@@ -606,7 +616,7 @@ BootLoader 由本 ISA 汇编编写并由汇编器编译为独立固件镜像(段
   - `CSR GET, csr rd` -> `rd = CSR[csr]`
   - `CSR SET, csr rs` -> `CSR[csr] = rs` (STATUS 按可写位掩码)
   - `CSR XCHG, csr reg` -> 原子交换 `CSR[csr]` 与 `reg`
-  - `ERET` 无操作数; `TRAP SOFT` 无额外操作数.
+  - `ERET` 无操作数; `TRAP SOFT` / `TRAP WAIT` 无额外操作数.
 - CSR 编号: `STATUS=0`, `EPC=1`, `CAUSE=2`, `FAULT_ADDR=3`, `VECTOR_BASE=4`, `SCRATCH=5`.
   其他编号非法; 非法编号/保留位非零/User 态执行 CSR 均触发非法指令异常(向量 1).
 

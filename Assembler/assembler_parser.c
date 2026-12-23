@@ -96,6 +96,9 @@ bool asm_process_instruction(struct Assembler *a, char *line) {
     if (asm_equals_ignore_case(mnemonic, "TRAP") && asm_equals_ignore_case(rest, "SOFT")) {
         return asm_emit_instruction(a, MK_TRAP(TRAP, SOFT, 0, 0, 0, 0));
     }
+    if (asm_equals_ignore_case(mnemonic, "TRAP") && asm_equals_ignore_case(rest, "WAIT")) {
+        return asm_emit_instruction(a, MK_TRAP(TRAP, WAIT, 0, 0, 0, 0));
+    }
 
     char *group[ASM_MAX_OPERANDS];
     size_t group_count = 0;

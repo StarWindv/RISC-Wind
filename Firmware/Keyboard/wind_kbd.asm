@@ -107,8 +107,15 @@ wind_kbd_getc_wait:
     LOAD NR2 NR1
     LSFT 63, NR1 NR1
     LRSFT 63, NR1 NR1
-    JZ NR1 wind_kbd_getc_wait
+    JNZ NR1 wind_kbd_getc_ready
+    TRAP WAIT
+    JMP wind_kbd_getc_wait
+wind_kbd_getc_ready:
     LOAD MR NR1
+    SSUB MR, 0xFF0 NR2
+    SSUB MR, MR MR
+    SADD 8, MR MR
+    STR MR NR2
     JMP LR
 
 @[export]

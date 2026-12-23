@@ -303,7 +303,8 @@ ctest --test-dir build -R wdos_test --output-on-failure
 
 - 单任务, 不支持进程隔离; 已提供基础文件/内存/终端 syscall (`exit`/`open`/`read`/`write`/`close`/
   `lseek`/`brk`/`unlink`/`ftruncate`/`ioctl`, 见 `include/wdos_abi.h`), 没有目录、`fstat`、
-  `fork`/`exec` 等接口; 程序以 Supervisor 态运行, 可直接访问 MMIO;
+  `fork`/`exec` 等接口; 程序以 Supervisor 态运行, 可直接访问 MMIO; 提示符输入使用 `TRAP WAIT` 等待键盘中断,
+  空闲时不持续消耗 CPU 指令步数;
 - 不支持把程序输出重定向到文件 (重定向仅作用于 Shell 命令自身的输出);
 - 程序装载后不检查段权限的 USER 标志, 也不切换特权级; 程序返回前不会自动恢复寄存器的
   全部调用者保存状态 (由 `app_crt0.asm` / `wdos_start.asm` 约定只依赖 C ABI);

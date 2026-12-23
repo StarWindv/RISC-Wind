@@ -1444,7 +1444,7 @@ static bool wind_jit_try_run(
     uint64_t *steps_out
 ) {
     WindJitState *jit = (WindJitState *)cpu->jit_state;
-    if (jit == NULL || steps_out == NULL || cpu->is_halt || cpu->is_fault) {
+    if (jit == NULL || steps_out == NULL || cpu->is_halt || cpu->is_waiting || cpu->is_fault) {
         return false;
     }
     if ((cpu->csr_status & CPU_STATUS_IE) != 0) {
@@ -1454,7 +1454,7 @@ static bool wind_jit_try_run(
         jit_flush_for_region(cpu, jit);
     }
     uint64_t total = 0;
-    while (!cpu->is_halt && !cpu->is_fault && (cpu->csr_status & CPU_STATUS_IE) == 0) {
+    while (!cpu->is_halt && !cpu->is_waiting && !cpu->is_fault && (cpu->csr_status & CPU_STATUS_IE) == 0) {
         if (max_steps != 0 && total >= max_steps) {
             break;
         }

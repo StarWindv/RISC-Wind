@@ -31,6 +31,7 @@ struct HostKeyboard {
     DWORD saved_console_mode;
 
     HANDLE stop_event;
+    HANDLE activity_event;
     HANDLE worker_thread;
     bool started;
 };
@@ -39,5 +40,6 @@ typedef struct HostKeyboard HostKeyboard_t;
 bool host_keyboard_init(HostKeyboard_t *keyboard, HostKeyEventCallback callback, void *context);
 bool host_keyboard_start(HostKeyboard_t *keyboard);
 void host_keyboard_stop(HostKeyboard_t *keyboard);
+HANDLE host_keyboard_activity_event(const HostKeyboard_t *keyboard);
 
 #endif

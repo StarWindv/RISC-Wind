@@ -29,7 +29,8 @@
 - FIFO 满时丢弃新字节并置 `OVERRUN`; `OVERRUN` 保持到 `FLUSH`; 读 `DATA` 不会清 `OVERRUN`.
 - FIFO 按字符顺序读出: 用户提前输入的字节会留在 FIFO 中, guest 读取时先返回缓冲内容.
 - 字节成功入队且 `IRQ_ENABLE=1` 时, 控制器向 INTC Keyboard 线 (line 3, CPU 中断向量 19) 发出边沿;
-  pending 需 guest 写 INTC `CLEAR` 的 W1C 清除. 轮询方式可不依赖中断.
+  pending 需 guest 写 INTC `CLEAR` 的 W1C 清除. 轮询方式可不依赖中断; `wind_kbd_getc` 在无数据时
+  执行 `TRAP WAIT` 等待键盘中断, 并在读出字节后清除 Keyboard pending.
 
 ## 3. 控制器固件与替换
 
@@ -61,7 +62,7 @@ python Scripts/make_runable_img.py .temp/hello.img .temp/bootloader.img .temp/ru
 |-------------------|-----------------------------|---------------------------------------------------------------------------------------|---------------------|
 | `wind_kbd_init`   | 无                          | 写 `CONTROL=ENABLE|IRQ_ENABLE|FLUSH`, 在 INTC `ENABLE` 中置 Keyboard 线并清其 pending (地址均基于启动信息块 `0x18` 的 `mmio_base`) | `MR`、`NR1`..`NR3`  |
 | `wind_kbd_poll`   | 无                          | 非阻塞读取: 返回下一个字节, 无数据返回 `-1`                                           | `MR`、`NR1`、`NR2`  |
-| `wind_kbd_getc`   | 无                          | 阻塞读取: 轮询 `STATUS.DATA_READY` 直到有字节并返回                                    | `MR`、`NR1`、`NR2`  |
+| `wind_kbd_getc`   | 无                          | 阻塞读取: 无数据时执行 `TRAP WAIT`, 读取后清除 INTC Keyboard pending 并返回字节       | `MR`、`NR1`、`NR2`  |
 | `wind_kbd_readline`| `NR1`=缓冲区地址, `NR2`=容量 | 带回显与行编辑读取一行, 返回长度(不含 NUL); 缓冲区容量 > 0 时写入 NUL 结尾             | `MR`、`NR1`..`NR7`  |
 
 `wind_kbd_readline` 语义:

@@ -72,6 +72,7 @@ struct CPU {
     CPUPageCacheEntry_t page_cache[CPU_PAGE_CACHE_ENTRIES];
     CPUPermCacheEntry_t perm_cache[CPU_PERM_CACHE_ENTRIES];
     bool     is_halt;
+    bool     is_waiting;
     bool     is_fault;
     enum CPUFault fault;
     uint64_t fault_address;
@@ -110,6 +111,7 @@ void cpu_attach_mmio(CPU_t *cpu, MMIOBus_t *bus);
 bool cpu_mmio_contains(const CPU_t *cpu, uint64_t address, uint64_t length);
 void cpu_attach_terminal(CPU_t *cpu, Terminal_t *terminal);
 void cpu_attach_interrupt_controller(CPU_t *cpu, InterruptController_t *controller);
+bool cpu_has_pending_interrupt(const CPU_t *cpu);
 bool cpu_memory_read(CPU_t *cpu, uint64_t address, void *destination, uint64_t length);
 bool cpu_memory_write(CPU_t *cpu, uint64_t address, const void *source, uint64_t length);
 bool cpu_guest_read_u64(CPU_t *cpu, uint64_t address, uint64_t *value);

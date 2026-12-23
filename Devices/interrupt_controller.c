@@ -51,11 +51,22 @@ MMIODevice_t intc_mmio(InterruptController_t *controller) {
     return mmio;
 }
 
+void intc_set_notify(InterruptController_t *controller, InterruptNotifyFunction notify, void *context) {
+    if (controller == NULL) {
+        return;
+    }
+    controller->notify = notify;
+    controller->notify_context = context;
+}
+
 void intc_raise(InterruptController_t *controller, uint32_t line) {
     if (controller == NULL || line >= INTC_LINE_COUNT) {
         return;
     }
     __atomic_fetch_or(&controller->pending, 1ULL << line, __ATOMIC_RELEASE);
+    if (controller->notify != NULL) {
+        controller->notify(controller->notify_context);
+    }
 }
 
 bool intc_get_pending_line(const InterruptController_t *controller, uint32_t *line) {

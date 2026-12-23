@@ -6,7 +6,11 @@ static bool host_keyboard_dispatch(HostKeyboard_t *keyboard, const HostKeyEvent_
     if (keyboard->callback == NULL) {
         return true;
     }
-    return keyboard->callback(keyboard->context, event);
+    bool accepted = keyboard->callback(keyboard->context, event);
+    if (accepted && keyboard->activity_event != NULL) {
+        SetEvent(keyboard->activity_event);
+    }
+    return accepted;
 }
 
 static uint8_t host_keyboard_modifiers(DWORD control_state) {
@@ -189,6 +193,16 @@ bool host_keyboard_start(HostKeyboard_t *keyboard) {
         }
         return false;
     }
+    keyboard->activity_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (keyboard->activity_event == NULL) {
+        CloseHandle(keyboard->stop_event);
+        keyboard->stop_event = NULL;
+        if (keyboard->console_mode_saved) {
+            SetConsoleMode(input, keyboard->saved_console_mode);
+            keyboard->console_mode_saved = false;
+        }
+        return false;
+    }
     keyboard->worker_thread = CreateThread(
         NULL,
         0,
@@ -198,6 +212,8 @@ bool host_keyboard_start(HostKeyboard_t *keyboard) {
         NULL
     );
     if (keyboard->worker_thread == NULL) {
+        CloseHandle(keyboard->activity_event);
+        keyboard->activity_event = NULL;
         CloseHandle(keyboard->stop_event);
         keyboard->stop_event = NULL;
         if (keyboard->console_mode_saved) {
@@ -226,9 +242,17 @@ void host_keyboard_stop(HostKeyboard_t *keyboard) {
         CloseHandle(keyboard->stop_event);
         keyboard->stop_event = NULL;
     }
+    if (keyboard->activity_event != NULL) {
+        CloseHandle(keyboard->activity_event);
+        keyboard->activity_event = NULL;
+    }
     if (keyboard->console_mode_saved) {
         SetConsoleMode(keyboard->input_handle, keyboard->saved_console_mode);
         keyboard->console_mode_saved = false;
     }
     keyboard->started = false;
+}
+
+HANDLE host_keyboard_activity_event(const HostKeyboard_t *keyboard) {
+    return keyboard != NULL ? keyboard->activity_event : NULL;
 }

@@ -54,6 +54,7 @@ enum ALU_S {
 enum TRAP {
     DISK = 0b0000,
     SOFT = 0b0001,
+    WAIT = 0b0010,
 };
 
 

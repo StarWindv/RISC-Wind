@@ -54,6 +54,10 @@ static bool keyboard_host_event(void *context, const HostKeyEvent_t *event) {
     return keyboard_controller_push_host_event((KeyboardController_t *)context, event);
 }
 
+static void interrupt_notify(void *context) {
+    SetEvent((HANDLE)context);
+}
+
 static void print_usage(const char *program) {
     fprintf(stderr, "usage: %s <config.bin> [--disk <ssd.img>] [--max-steps <n>]\n", program);
 }
@@ -111,6 +115,7 @@ int main(int argc, char **argv) {
     bool keyboard_initialized = false;
     bool host_keyboard_started = false;
     SSD_t *ssd = NULL;
+    HANDLE interrupt_event = NULL;
     struct DiskBridge bridge;
     bridge.ssd = NULL;
     int exit_code = 1;
@@ -124,6 +129,12 @@ int main(int argc, char **argv) {
         fprintf(stderr, "emulator: failed to initialize devices\n");
         goto cleanup;
     }
+    interrupt_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (interrupt_event == NULL) {
+        fprintf(stderr, "emulator: failed to create interrupt event\n");
+        goto cleanup;
+    }
+    intc_set_notify(&interrupt_controller, interrupt_notify, interrupt_event);
     if (!keyboard_controller_init(&keyboard_controller, loader.config.keyboard_firmware_path)) {
         fprintf(stderr, "emulator: failed to initialize keyboard controller\n");
         goto cleanup;
@@ -185,6 +196,43 @@ int main(int argc, char **argv) {
     uint64_t next_keyboard_step = KEYBOARD_MCU_STEP_INTERVAL;
     bool has_keyboard_firmware = keyboard_controller_has_firmware(&keyboard_controller);
     while (!cpu->is_halt) {
+        if (cpu->is_waiting) {
+            if (cpu_has_pending_interrupt(cpu)) {
+                cpu->is_waiting = false;
+                continue;
+            }
+            if (has_keyboard_firmware) {
+                for (int attempt = 0;
+                     attempt < 64 && !cpu_has_pending_interrupt(cpu);
+                     attempt++) {
+                    keyboard_controller_step(&keyboard_controller, KEYBOARD_MCU_STEP_QUANTUM);
+                    if (keyboard_controller.mcu_waiting) {
+                        break;
+                    }
+                }
+            }
+            if (cpu_has_pending_interrupt(cpu)) {
+                cpu->is_waiting = false;
+                continue;
+            }
+            HANDLE wait_handles[2];
+            DWORD wait_count = 0;
+            if (host_keyboard_started) {
+                HANDLE activity_event = host_keyboard_activity_event(&host_keyboard);
+                if (activity_event != NULL) {
+                    wait_handles[wait_count++] = activity_event;
+                }
+            }
+            if (interrupt_event != NULL) {
+                wait_handles[wait_count++] = interrupt_event;
+            }
+            if (wait_count > 0) {
+                WaitForMultipleObjects(wait_count, wait_handles, FALSE, INFINITE);
+            } else {
+                Sleep(1);
+            }
+            continue;
+        }
         uint64_t keyboard_limit = 0;
         if (has_keyboard_firmware) {
             if (steps >= next_keyboard_step) {
@@ -232,6 +280,11 @@ cleanup:
     }
     if (clock_initialized) {
         clock_device_destroy(&clock_device);
+    }
+    if (interrupt_event != NULL) {
+        intc_set_notify(&interrupt_controller, NULL, NULL);
+        CloseHandle(interrupt_event);
+        interrupt_event = NULL;
     }
     cpu_destroy(cpu);
     free(cpu);

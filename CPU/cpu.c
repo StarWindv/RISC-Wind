@@ -716,7 +716,7 @@ static inline int cpu_decode_dispatch(uint64_t instruction) {
     }
     if (kind == TRAP) {
         uint64_t trap_op = TRAP_GET_OP(instruction);
-        if (trap_op == (uint64_t)DISK || trap_op == (uint64_t)SOFT) {
+        if (trap_op == (uint64_t)DISK || trap_op == (uint64_t)SOFT || trap_op == (uint64_t)WAIT) {
             return DISPATCH_TRAP;
         }
         return DISPATCH_INVALID;
@@ -943,6 +943,16 @@ static inline void op_trap(CPU_t *cpu, uint64_t address, uint64_t instruction, u
         cpu_raise_exception(cpu, CPU_VECTOR_SOFTWARE_TRAP, 0);
         return;
     }
+    if (trap_op == WAIT) {
+        if ((instruction & ~((0xFULL << IDX_0) | (0xFULL << IDX_1))) != 0) {
+            cpu_raise_exception(cpu, CPU_VECTOR_ILLEGAL_INSTRUCTION, 0);
+            return;
+        }
+        if (!cpu_has_pending_interrupt(cpu)) {
+            cpu->is_waiting = true;
+        }
+        return;
+    }
     if (trap_op != DISK) {
         cpu_raise_exception(cpu, CPU_VECTOR_ILLEGAL_INSTRUCTION, 0);
         return;
@@ -1153,6 +1163,7 @@ void reset_cpu(CPU_t *cpu, uint64_t reset_vector) {
     }
     cpu->reg_s[NIP] = reset_vector;
     cpu->is_halt = false;
+    cpu->is_waiting = false;
     cpu->is_fault = false;
     cpu->fault = CPU_FAULT_NONE;
     cpu->fault_address = 0;
@@ -1207,6 +1218,14 @@ void cpu_attach_interrupt_controller(CPU_t *cpu, InterruptController_t *controll
     cpu->interrupt_controller = controller;
 }
 
+bool cpu_has_pending_interrupt(const CPU_t *cpu) {
+    if (cpu == NULL || cpu->interrupt_controller == NULL) {
+        return false;
+    }
+    uint32_t line = 0;
+    return intc_get_pending_line(cpu->interrupt_controller, &line);
+}
+
 CPU_NOINLINE bool cpu_next_instruction_slow(
     CPU_t *cpu,
     uint64_t *address,
@@ -1214,6 +1233,15 @@ CPU_NOINLINE bool cpu_next_instruction_slow(
     uint64_t *next_nip
 ) {
     for (;;) {
+        if (cpu->is_halt) {
+            return false;
+        }
+        if (cpu->is_waiting) {
+            if (!cpu_has_pending_interrupt(cpu)) {
+                return false;
+            }
+            cpu->is_waiting = false;
+        }
         if ((cpu->csr_status & CPU_STATUS_IE) != 0) {
             if (cpu_deliver_pending_interrupt(cpu) && cpu->is_halt) {
                 return false;
@@ -1240,6 +1268,15 @@ CPU_ALWAYS_INLINE bool cpu_next_instruction(
     uint64_t *instruction,
     uint64_t *next_nip
 ) {
+    if (cpu->is_halt) {
+        return false;
+    }
+    if (cpu->is_waiting) {
+        if (!cpu_has_pending_interrupt(cpu)) {
+            return false;
+        }
+        cpu->is_waiting = false;
+    }
     if ((cpu->csr_status & CPU_STATUS_IE) != 0) {
         if (cpu_deliver_pending_interrupt(cpu) && cpu->is_halt) {
             return false;
@@ -1270,6 +1307,12 @@ void step_cpu(CPU_t *cpu) {
     if (cpu->is_halt) {
         return;
     }
+    if (cpu->is_waiting) {
+        if (!cpu_has_pending_interrupt(cpu)) {
+            return;
+        }
+        cpu->is_waiting = false;
+    }
     uint64_t address = 0;
     uint64_t instruction = 0;
     uint64_t next_nip = 0;
@@ -1296,6 +1339,12 @@ void step_cpu(CPU_t *cpu) {
 static uint64_t run_cpu_interpreter_limited(CPU_t *cpu, uint64_t max_steps) {
     if (cpu->is_halt) {
         return 0;
+    }
+    if (cpu->is_waiting) {
+        if (!cpu_has_pending_interrupt(cpu)) {
+            return 0;
+        }
+        cpu->is_waiting = false;
     }
     uint64_t steps = 0;
     uint64_t address = 0;
@@ -1333,6 +1382,13 @@ fetch_next:
     steps++;
     if (cpu->is_halt) {
         return steps;
+    }
+    if (cpu->is_waiting) {
+        if (cpu_has_pending_interrupt(cpu)) {
+            cpu->is_waiting = false;
+        } else {
+            return steps;
+        }
     }
     if (max_steps != 0 && steps >= max_steps) {
         return steps;
@@ -1415,10 +1471,26 @@ handle_invalid:
 #endif
 #else
 static uint64_t run_cpu_interpreter_limited(CPU_t *cpu, uint64_t max_steps) {
+    if (cpu->is_halt) {
+        return 0;
+    }
+    if (cpu->is_waiting) {
+        if (!cpu_has_pending_interrupt(cpu)) {
+            return 0;
+        }
+        cpu->is_waiting = false;
+    }
     uint64_t steps = 0;
     while (!cpu->is_halt) {
         step_cpu(cpu);
         steps++;
+        if (cpu->is_waiting) {
+            if (cpu_has_pending_interrupt(cpu)) {
+                cpu->is_waiting = false;
+            } else {
+                break;
+            }
+        }
         if (max_steps != 0 && steps >= max_steps) {
             break;
         }
@@ -1436,6 +1508,12 @@ CPU_ALWAYS_INLINE uint64_t run_cpu_with_jit(CPU_t *cpu, uint64_t max_steps, bool
     for (;;) {
         if (cpu->is_halt || cpu->is_fault) {
             break;
+        }
+        if (cpu->is_waiting) {
+            if (!cpu_has_pending_interrupt(cpu)) {
+                break;
+            }
+            cpu->is_waiting = false;
         }
         if (max_steps != 0 && total >= max_steps) {
             break;
