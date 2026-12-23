@@ -1427,7 +1427,7 @@ static uint64_t run_cpu_interpreter_limited(CPU_t *cpu, uint64_t max_steps) {
 }
 #endif
 
-static CPU_ALWAYS_INLINE uint64_t run_cpu_with_jit(CPU_t *cpu, uint64_t max_steps, bool allow_overshoot) {
+CPU_ALWAYS_INLINE uint64_t run_cpu_with_jit(CPU_t *cpu, uint64_t max_steps, bool allow_overshoot) {
     const CPUJitOps_t *jit_ops = cpu->jit_ops;
     if (jit_ops == NULL || jit_ops->try_run == NULL) {
         return run_cpu_interpreter_limited(cpu, max_steps);
