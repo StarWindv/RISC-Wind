@@ -145,6 +145,8 @@ wdos 程序是普通的 `RWINDIMG` 镜像, 与其它 Wind 程序相同, 但约�
 `CANONICAL` 与 `ECHO` 位; `GET_WINSIZE` 返回 `(rows << 16) | columns`, 其中行列由内核每次从
 终端 MMIO 的只读 `ROWS`/`COLUMNS` 寄存器读取, 宿主非控制台或查询失败时回退 `24x80`.
 终端模式由内核保存, 在程序开始与结束 (包括异常结束) 时恢复为规范输入并回显.
+原始模式读取在无输入时使用 `TRAP WAIT` 休眠; 带 `VTIME` 超时的等待会临时使用时钟 `COMPARE`
+与 INTC Timer 线唤醒, 不占用 CPU 指令步数.
 
 普通 C 程序可链接 `runtime/program_syscall.asm` 获得 `long wdos_syscall(...)` 包装;
 picolibc 程序由 `libc/wdos_start.asm` 提供同名包装. 每个程序最多同时打开 16 个文件

@@ -12,6 +12,12 @@ wdos_set_vector_base:
     CSR SET, VECTOR_BASE NR1
     JMP LR
 
+// Wait for an enabled INTC pending interrupt without entering a trap handler.
+@[export]
+wdos_trap_wait:
+    TRAP WAIT
+    JMP LR
+
 // Stop the CPU permanently (HALT instruction).
 @[export]
 wdos_halt:

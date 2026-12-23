@@ -90,6 +90,10 @@ wind_kbd_poll:
     LRSFT 63, NR1 NR1
     JZ NR1 wind_kbd_poll_empty
     LOAD MR NR1
+    SSUB MR, 0xFF0 NR2
+    SSUB MR, MR MR
+    SADD 8, MR MR
+    STR MR NR2
     JMP LR
 wind_kbd_poll_empty:
     SSUB NR1, NR1 NR1

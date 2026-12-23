@@ -3,9 +3,18 @@
 
 #define WDOS_TERMINAL_ROWS_OFFSET 0x10ULL
 #define WDOS_TERMINAL_COLUMNS_OFFSET 0x18ULL
+#define WDOS_CLOCK_CONTROL_OFFSET 0x1008ULL
+#define WDOS_CLOCK_COMPARE_OFFSET 0x1018ULL
+#define WDOS_CLOCK_CONTROL_ENABLE 0x1ULL
+#define WDOS_CLOCK_CONTROL_IRQ_ENABLE 0x4ULL
+#define WDOS_INTC_ENABLE_OFFSET 0x3008ULL
+#define WDOS_INTC_CLEAR_OFFSET 0x3010ULL
+#define WDOS_INTC_LINE_TIMER (1ULL << 0)
+#define WDOS_INTC_LINE_KEYBOARD (1ULL << 3)
 
 extern long wind_kbd_getc(void);
 extern long wind_kbd_poll(void);
+extern void wdos_trap_wait(void);
 
 static uint64_t console_mmio_base = 0;
 static WdosTerminalMode console_terminal_mode;
@@ -144,30 +153,88 @@ static int console_raw_store(char *buffer, size_t capacity, size_t *length, int 
     return 1;
 }
 
+static bool console_raw_wait_event(bool timed, uint64_t deadline) {
+    if (console_mmio_base == 0) {
+        wdos_trap_wait();
+        return false;
+    }
+    volatile uint64_t *clock_control =
+        (volatile uint64_t *)(uintptr_t)(console_mmio_base + WDOS_CLOCK_CONTROL_OFFSET);
+    volatile uint64_t *clock_compare =
+        (volatile uint64_t *)(uintptr_t)(console_mmio_base + WDOS_CLOCK_COMPARE_OFFSET);
+    volatile uint64_t *intc_enable =
+        (volatile uint64_t *)(uintptr_t)(console_mmio_base + WDOS_INTC_ENABLE_OFFSET);
+    volatile uint64_t *intc_clear =
+        (volatile uint64_t *)(uintptr_t)(console_mmio_base + WDOS_INTC_CLEAR_OFFSET);
+    if (!timed) {
+        wdos_trap_wait();
+        return false;
+    }
+
+    uint64_t saved_control = *clock_control;
+    uint64_t saved_enable = *intc_enable;
+    *clock_control = saved_control & ~WDOS_CLOCK_CONTROL_IRQ_ENABLE;
+    *intc_clear = WDOS_INTC_LINE_TIMER;
+    *clock_compare = deadline;
+    *intc_enable = saved_enable | WDOS_INTC_LINE_TIMER | WDOS_INTC_LINE_KEYBOARD;
+    *clock_control = saved_control | WDOS_CLOCK_CONTROL_ENABLE | WDOS_CLOCK_CONTROL_IRQ_ENABLE;
+    wdos_trap_wait();
+    uint64_t control_now = *clock_control;
+    *clock_control = control_now & ~WDOS_CLOCK_CONTROL_IRQ_ENABLE;
+    *clock_compare = UINT64_MAX;
+    *intc_clear = WDOS_INTC_LINE_TIMER;
+    *intc_enable = saved_enable;
+    *intc_clear = WDOS_INTC_LINE_TIMER;
+    *clock_control = saved_control;
+    return console_clock_ticks() >= deadline;
+}
+
 static int console_read_raw(char *buffer, size_t capacity) {
     WdosTerminalMode mode = console_terminal_mode;
     size_t length = 0;
-    uint64_t timeout_ticks = ((uint64_t)mode.vtime * console_clock_frequency()) / 10U;
-    uint64_t deadline = 0;
-    bool have_deadline = false;
+    uint64_t frequency = console_clock_frequency();
+    uint64_t timeout_ticks = ((uint64_t)mode.vtime * frequency) / 10U;
+    if (mode.vtime > 0 && timeout_ticks == 0) {
+        timeout_ticks = 1;
+    }
 
+    if (mode.vmin == 0 && mode.vtime == 0) {
+        while (length < capacity) {
+            long value = wind_kbd_poll();
+            if (value < 0) {
+                break;
+            }
+            console_raw_store(buffer, capacity, &length, (int)(value & 0xFF));
+        }
+        return (int)length;
+    }
+
+    uint64_t first_deadline = 0;
+    bool first_timed = mode.vmin == 0 && mode.vtime > 0;
+    if (first_timed) {
+        first_deadline = console_clock_ticks() + timeout_ticks;
+    }
     while (length == 0) {
         long value = wind_kbd_poll();
         if (value >= 0) {
             console_raw_store(buffer, capacity, &length, (int)(value & 0xFF));
             break;
         }
-        if (mode.vmin == 0) {
-            if (mode.vtime == 0) {
+        if (first_timed) {
+            if (console_clock_ticks() >= first_deadline) {
                 return 0;
             }
-            if (!have_deadline) {
-                deadline = console_clock_ticks() + timeout_ticks;
-                have_deadline = true;
+            bool timed_out = console_raw_wait_event(true, first_deadline);
+            value = wind_kbd_poll();
+            if (value >= 0) {
+                console_raw_store(buffer, capacity, &length, (int)(value & 0xFF));
+                break;
             }
-            if (console_clock_ticks() >= deadline) {
+            if (timed_out) {
                 return 0;
             }
+        } else {
+            console_raw_wait_event(false, 0);
         }
     }
 
@@ -182,6 +249,8 @@ static int console_read_raw(char *buffer, size_t capacity) {
         return (int)length;
     }
 
+    uint64_t deadline = 0;
+    bool have_deadline = false;
     while (length < capacity) {
         if (length >= mode.vmin) {
             long value = wind_kbd_poll();
@@ -208,6 +277,18 @@ static int console_read_raw(char *buffer, size_t capacity) {
             if (console_clock_ticks() >= deadline) {
                 break;
             }
+            bool timed_out = console_raw_wait_event(true, deadline);
+            value = wind_kbd_poll();
+            if (value >= 0) {
+                console_raw_store(buffer, capacity, &length, (int)(value & 0xFF));
+                deadline = console_clock_ticks() + timeout_ticks;
+                continue;
+            }
+            if (timed_out) {
+                break;
+            }
+        } else {
+            console_raw_wait_event(false, 0);
         }
     }
     return (int)length;
