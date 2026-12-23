@@ -40,11 +40,8 @@ static cl::opt<uint64_t> StackTopOpt("stack-top",
 namespace {
 
 Function *declareMemHelper(Module &M, StringRef Name, FunctionType *Ty) {
-  if (Function *Existing = M.getFunction(Name)) {
-    if (!Existing->isDeclaration())
-      return nullptr;
+  if (Function *Existing = M.getFunction(Name))
     return Existing;
-  }
   Function *F = Function::Create(Ty, GlobalValue::InternalLinkage, Name, &M);
   F->setCallingConv(CallingConv::C);
   return F;
