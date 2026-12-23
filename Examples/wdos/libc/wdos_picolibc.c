@@ -3,6 +3,7 @@
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -106,6 +107,63 @@ int unlink(const char *pathname) {
         0,
         0
     ));
+}
+
+int brk(void *addr) {
+    long result = raw_syscall(
+        WDOS_SYSCALL_BRK,
+        (long)(uintptr_t)addr,
+        0,
+        0,
+        0,
+        0
+    );
+    if (result < 0) {
+        errno = ENOMEM;
+        return -1;
+    }
+    return 0;
+}
+
+void *sbrk(ptrdiff_t increment) {
+    long current = raw_syscall(WDOS_SYSCALL_BRK, 0, 0, 0, 0, 0);
+    if (current < 0) {
+        errno = ENOMEM;
+        return (void *)-1;
+    }
+    if (increment == 0) {
+        return (void *)(uintptr_t)current;
+    }
+    uintptr_t current_value = (uintptr_t)current;
+    uintptr_t next_value;
+    if (increment > 0) {
+        uintptr_t amount = (uintptr_t)increment;
+        if (amount > UINTPTR_MAX - current_value) {
+            errno = ENOMEM;
+            return (void *)-1;
+        }
+        next_value = current_value + amount;
+    } else {
+        uintptr_t amount = (uintptr_t)(-(increment + 1)) + 1;
+        if (amount > current_value) {
+            errno = ENOMEM;
+            return (void *)-1;
+        }
+        next_value = current_value - amount;
+    }
+    long result = raw_syscall(
+        WDOS_SYSCALL_BRK,
+        (long)next_value,
+        0,
+        0,
+        0,
+        0
+    );
+    if (result < 0) {
+        errno = ENOMEM;
+        return (void *)-1;
+    }
+    return (void *)current_value;
 }
 
 int fstat(int fd, struct stat *status) {

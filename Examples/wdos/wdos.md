@@ -208,7 +208,8 @@ clang 生成 LLVM IR → `windllc-llvm` 生成 WindAssembly → `windasm` 汇编
 
 picolibc 程序的 `main(argc, argv)` 由 `wdos_start.asm` 经 `wdos_program_start` 调用,
 支持 `printf`/`fopen`/`fread`/`fwrite`/`malloc` 等标准功能, 文件通过 wdos syscall 读写.
-当前 picolibc 平台层未实现 `fstat` (返回 `EBADF`) 与目录/进程相关接口.
+`wdos_picolibc.c` 实现了 `brk`/`sbrk`, 堆通过 wdos `brk` syscall 动态增长, 上限为
+`memory_size - 0x100000`. 当前 picolibc 平台层未实现 `fstat` (返回 `EBADF`) 与目录/进程相关接口.
 
 M2 编译器与 Wind C ABI 的调用约定不同 (M2 用栈传参、`FPR` 作帧指针, Wind C ABI 用
 `NR1..NR6` 寄存器传参), 两者的目标文件不能直接相互链接; 在 wdos 内用 `/m2.img` 编译时请使用
