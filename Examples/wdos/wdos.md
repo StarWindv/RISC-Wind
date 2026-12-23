@@ -24,7 +24,7 @@
 | `Examples/wdos/include/wdos_abi.h`          | 程序侧 syscall ABI 常量与约定                             |
 | `Examples/wdos/examples/`                   | 镜像内示例源码 (`hello.c`, `tiny.c`)                      |
 | `Examples/wdos/programs/`                   | 示例程序 (`hello.c`, `status.c`, `fault.c`)               |
-| `Examples/wdos/tools/`                      | 宿主工具 `wdos_mkimage` 与 `wdos_put` 的 C 源码           |
+| `Examples/wdos/tools/`                      | 宿主工具 `wdos_mkimage`, `wdos_put` 与 `wdos_get` 的 C 源码 |
 | `Examples/wdos/tests/`                      | 集成测试脚本 (`wdos_test.cmake` 与三份会话输入)           |
 
 wdos 使用两个独立提取的驱动库:
@@ -137,6 +137,14 @@ wdos 程序是普通的 `RWINDIMG` 镜像, 与其它 Wind 程序相同, 但约�
 | 5      | `lseek`  | 设置文件偏移                           |
 | 6      | `brk`    | 查询或调整程序堆顶                     |
 | 7      | `unlink` | 删除文件                               |
+| 8      | `ftruncate` | 修改已打开文件的长度 (`arg0`=fd, `arg1`=新长度) |
+| 9      | `ioctl`  | 终端控制 (`arg0`=fd, `arg1`=请求, `arg2`=参数) |
+
+终端 `ioctl` 请求与打包格式定义在 `include/wdos_abi.h`: `GET_TERMIOS` 返回和
+`SET_TERMIOS` 接受 `flags | (VMIN << 8) | (VTIME << 16)`, 其中 `flags` 包含
+`CANONICAL` 与 `ECHO` 位; `GET_WINSIZE` 返回 `(rows << 16) | columns`, 其中行列由内核每次从
+终端 MMIO 的只读 `ROWS`/`COLUMNS` 寄存器读取, 宿主非控制台或查询失败时回退 `24x80`.
+终端模式由内核保存, 在程序开始与结束 (包括异常结束) 时恢复为规范输入并回显.
 
 普通 C 程序可链接 `runtime/program_syscall.asm` 获得 `long wdos_syscall(...)` 包装;
 picolibc 程序由 `libc/wdos_start.asm` 提供同名包装. 每个程序最多同时打开 16 个文件
@@ -208,8 +216,11 @@ clang 生成 LLVM IR → `windllc-llvm` 生成 WindAssembly → `windasm` 汇编
 
 picolibc 程序的 `main(argc, argv)` 由 `wdos_start.asm` 经 `wdos_program_start` 调用,
 支持 `printf`/`fopen`/`fread`/`fwrite`/`malloc` 等标准功能, 文件通过 wdos syscall 读写.
-`wdos_picolibc.c` 实现了 `brk`/`sbrk`, 堆通过 wdos `brk` syscall 动态增长, 上限为
-`memory_size - 0x100000`. 当前 picolibc 平台层未实现 `fstat` (返回 `EBADF`) 与目录/进程相关接口.
+`wdos_picolibc.c` 实现了 `brk`/`sbrk` (堆通过 wdos `brk` syscall 动态增长, 上限为
+`memory_size - 0x100000`), 以及 `isatty`、`tcgetattr`/`tcsetattr`、
+`ioctl(TIOCGWINSZ)`、`ftruncate`、`gettimeofday` 等终端与文件接口; 因此
+Kilo 等需要原始模式与窗口大小的终端程序可以直接在宿主上编译后运行.
+当前 picolibc 平台层未实现 `fstat` (返回 `EBADF`) 与目录/进程相关接口.
 
 M2 编译器与 Wind C ABI 的调用约定不同 (M2 用栈传参、`FPR` 作帧指针, Wind C ABI 用
 `NR1..NR6` 寄存器传参), 两者的目标文件不能直接相互链接; 在 wdos 内用 `/m2.img` 编译时请使用
@@ -219,7 +230,7 @@ M2libc, 需要 picolibc 时在宿主上用 Wind C 工具链构建.
 
 前置条件: 已按根目录 README 构建模拟器与工具链 (`build/windasm.exe`, `build/windld.exe`,
 `build/emulator.exe`), 并已构建 LLVM 后端 (`Compiler/llvm/build/windllc-llvm.exe`),
-同时存在 CMake 构建的宿主工具 `build/wdos_mkimage.exe` 与 `build/wdos_put.exe`.
+同时存在 CMake 构建的宿主工具 `build/wdos_mkimage.exe`, `build/wdos_put.exe` 与 `build/wdos_get.exe`.
 
 guest 工具链还需要:
 
@@ -234,7 +245,7 @@ guest 工具链还需要:
 以及可选的 `WIND_CLANG_RESOURCE_DIR`.
 
 ```powershell
-cmake --build build --target emulator windasm windld wdos_mkimage wdos_put
+cmake --build build --target emulator windasm windld wdos_mkimage wdos_put wdos_get
 python Examples/wdos/build.py --out .temp/wdos
 build/emulator.exe .temp/wdos/run/config.bin --disk .temp/wdos/run/ssd.img
 ```
@@ -259,7 +270,13 @@ build/wdos_mkimage.exe -o .temp/out --dos .temp/wdos/wdos.img ^
 
 # 向已有 SSD 镜像的 ext2 卷中添加或替换一个文件
 build/wdos_put.exe .temp/out/ssd.img .temp/wdos/hello.img /again.img
+
+# 从已有 SSD 镜像中提取文件或整个目录树
+build/wdos_get.exe .temp/out/ssd.img / .temp/extracted
+build/wdos_get.exe .temp/out/ssd.img /work/note.txt .temp/note.txt
 ```
+
+`wdos_get` 以只读方式打开 SSD 镜像, 不会修改镜像; 提取目录时会在 host 端创建对应目录并递归输出所有文件.
 
 `wdos_mkimage` 的 `--volume-blocks` 必须与镜像中 ext2 卷自身的块数独立配置:
 镜像只负责把 DOS 镜像放在块 0, 卷起始块由镜像实际占用块数自动决定, wdos 运行时同样通过读取
@@ -284,9 +301,9 @@ ctest --test-dir build -R wdos_test --output-on-failure
 
 ## 7. 当前限制
 
-- 单任务, 不支持进程隔离; 已提供基础文件/内存 syscall (`exit`/`open`/`read`/`write`/`close`/
-  `lseek`/`brk`/`unlink`, 见 `include/wdos_abi.h`), 没有目录、`fstat`、`fork`/`exec` 等接口;
-  程序以 Supervisor 态运行, 可直接访问 MMIO;
+- 单任务, 不支持进程隔离; 已提供基础文件/内存/终端 syscall (`exit`/`open`/`read`/`write`/`close`/
+  `lseek`/`brk`/`unlink`/`ftruncate`/`ioctl`, 见 `include/wdos_abi.h`), 没有目录、`fstat`、
+  `fork`/`exec` 等接口; 程序以 Supervisor 态运行, 可直接访问 MMIO;
 - 不支持把程序输出重定向到文件 (重定向仅作用于 Shell 命令自身的输出);
 - 程序装载后不检查段权限的 USER 标志, 也不切换特权级; 程序返回前不会自动恢复寄存器的
   全部调用者保存状态 (由 `app_crt0.asm` / `wdos_start.asm` 约定只依赖 C ABI);
@@ -294,7 +311,7 @@ ctest --test-dir build -R wdos_test --output-on-failure
 - M2-Planet 与 Wind C ABI 的调用约定不同, M2 生成的目标文件不能直接链接 picolibc;
   wdos 内编译请使用 M2libc, picolibc 程序在宿主上构建;
 - picolibc 的 `fstat` 返回 `EBADF`; 仅提供 `open`/`read`/`write`/`close`/`lseek`/`unlink`/
-  `brk` 及 stdio/heap 支持;
+  `brk`/`ftruncate`/`ioctl` (终端 `termios` 与 `TIOCGWINSZ`) 及 stdio/heap 支持;
 - `fsck` 的检查位图默认支持最大 4 GiB 卷 (`EXT2_CHECK_MAX_BLOCKS = 1 MiB` 块);
 - 卷上没有空闲块/inode 时的所有写操作会返回 "no space left on device"; 卷大小由
   `wdos_mkimage --volume-blocks` 在制作镜像时决定;

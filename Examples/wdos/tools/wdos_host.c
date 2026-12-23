@@ -111,6 +111,7 @@ bool wdos_host_disk_create(const char *path, uint64_t data_block_count, WdosHost
         return false;
     }
     disk->file = file;
+    disk->writable = true;
     disk->block_size = WDOS_HOST_BLOCK_SIZE;
     disk->data_start_block = WDOS_SSD_DATA_START_BLOCK;
     disk->data_block_count = data_block_count;
@@ -118,13 +119,19 @@ bool wdos_host_disk_create(const char *path, uint64_t data_block_count, WdosHost
     return true;
 }
 
-bool wdos_host_disk_open(const char *path, WdosHostDisk *disk, char *error, size_t error_size) {
+static bool host_disk_open_mode(
+    const char *path,
+    WdosHostDisk *disk,
+    bool writable,
+    char *error,
+    size_t error_size
+) {
     if (path == NULL || disk == NULL) {
         host_set_error(error, error_size, "invalid disk arguments");
         return false;
     }
     memset(disk, 0, sizeof(*disk));
-    FILE *file = fopen(path, "r+b");
+    FILE *file = fopen(path, writable ? "r+b" : "rb");
     if (file == NULL) {
         host_set_error(error, error_size, "cannot open SSD image file");
         return false;
@@ -156,11 +163,20 @@ bool wdos_host_disk_open(const char *path, WdosHostDisk *disk, char *error, size
         return false;
     }
     disk->file = file;
+    disk->writable = writable;
     disk->block_size = block_size;
     disk->data_start_block = data_start_block;
     disk->data_block_count = data_block_count;
     disk->total_block_count = total_blocks;
     return true;
+}
+
+bool wdos_host_disk_open(const char *path, WdosHostDisk *disk, char *error, size_t error_size) {
+    return host_disk_open_mode(path, disk, true, error, error_size);
+}
+
+bool wdos_host_disk_open_readonly(const char *path, WdosHostDisk *disk, char *error, size_t error_size) {
+    return host_disk_open_mode(path, disk, false, error, error_size);
 }
 
 void wdos_host_disk_close(WdosHostDisk *disk) {
@@ -186,7 +202,7 @@ int wdos_host_disk_read(void *context, uint64_t block, void *buffer) {
 
 int wdos_host_disk_write(void *context, uint64_t block, const void *buffer) {
     WdosHostDisk *disk = (WdosHostDisk *)context;
-    if (disk == NULL || disk->file == NULL || block >= disk->data_block_count) {
+    if (disk == NULL || disk->file == NULL || !disk->writable || block >= disk->data_block_count) {
         return -1;
     }
     if (!host_file_seek(disk->file, host_ssd_offset(disk, block))) {
@@ -437,6 +453,288 @@ bool wdos_host_add_file(Ext2Volume *volume, const char *host_path, const char *d
     return true;
 }
 
+#define WDOS_HOST_PATH_MAX 1024U
+#define WDOS_HOST_DOS_PATH_MAX 512U
+#define WDOS_HOST_EXTRACT_MAX_DEPTH 64U
+
+static bool host_join_path(const char *directory, const char *name, char *output, size_t output_capacity) {
+    if (directory == NULL || name == NULL || output == NULL) {
+        return false;
+    }
+    size_t directory_length = strlen(directory);
+    size_t name_length = strlen(name);
+    if (directory_length == 0 || name_length == 0) {
+        return false;
+    }
+    bool need_separator = directory[directory_length - 1] != '/'
+        && directory[directory_length - 1] != '\\';
+    size_t total = directory_length + (need_separator ? 1U : 0U) + name_length;
+    if (total + 1 > output_capacity) {
+        return false;
+    }
+    memcpy(output, directory, directory_length);
+    size_t position = directory_length;
+    if (need_separator) {
+        output[position++] = '/';
+    }
+    memcpy(output + position, name, name_length);
+    output[position + name_length] = '\0';
+    return true;
+}
+
+static bool host_entry_name_is_safe(const char *name) {
+    if (name == NULL || name[0] == '\0') {
+        return false;
+    }
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
+        return false;
+    }
+    for (const char *cursor = name; *cursor != '\0'; cursor++) {
+        if (*cursor == '/' || *cursor == '\\' || *cursor == ':') {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool host_make_parent_directories(const char *path, char *error, size_t error_size) {
+    if (path == NULL) {
+        host_set_error(error, error_size, "invalid host path");
+        return false;
+    }
+    const char *slash = strrchr(path, '/');
+    const char *backslash = strrchr(path, '\\');
+    const char *separator = slash;
+    if (backslash != NULL && (separator == NULL || backslash > separator)) {
+        separator = backslash;
+    }
+    if (separator == NULL || separator == path) {
+        return true;
+    }
+    size_t length = (size_t)(separator - path);
+    if (length >= WDOS_HOST_PATH_MAX) {
+        host_set_error(error, error_size, "host path is too long");
+        return false;
+    }
+    char directory[WDOS_HOST_PATH_MAX];
+    memcpy(directory, path, length);
+    directory[length] = '\0';
+    return wdos_host_make_directories(directory, error, error_size);
+}
+
+static bool host_extract_file(
+    Ext2Volume *volume,
+    uint32_t inode,
+    uint64_t size,
+    const char *host_path,
+    char *error,
+    size_t error_size
+) {
+    if (!host_make_parent_directories(host_path, error, error_size)) {
+        return false;
+    }
+    Ext2File file;
+    int result = ext2_open(volume, inode, &file);
+    if (result != EXT2_OK) {
+        snprintf(error, error_size, "cannot open inode %u (%d)", inode, result);
+        return false;
+    }
+    FILE *target = fopen(host_path, "wb");
+    if (target == NULL) {
+        ext2_close(&file);
+        snprintf(error, error_size, "cannot create host file '%s'", host_path);
+        return false;
+    }
+    uint8_t buffer[WDOS_HOST_BLOCK_SIZE];
+    uint64_t offset = 0;
+    bool ok = true;
+    while (offset < size) {
+        uint64_t remaining = size - offset;
+        uint64_t chunk = remaining < sizeof(buffer) ? remaining : sizeof(buffer);
+        uint64_t bytes_read = 0;
+        result = ext2_file_read(&file, offset, buffer, chunk, &bytes_read);
+        if (result != EXT2_OK || bytes_read != chunk) {
+            snprintf(error, error_size, "read of '%s' failed (%d)", host_path, result);
+            ok = false;
+            break;
+        }
+        if (fwrite(buffer, 1, (size_t)chunk, target) != (size_t)chunk) {
+            snprintf(error, error_size, "write to '%s' failed", host_path);
+            ok = false;
+            break;
+        }
+        offset += chunk;
+    }
+    if (fclose(target) != 0 && ok) {
+        snprintf(error, error_size, "close of '%s' failed", host_path);
+        ok = false;
+    }
+    int close_result = ext2_close(&file);
+    if (close_result != EXT2_OK && ok) {
+        snprintf(error, error_size, "close of inode %u failed (%d)", inode, close_result);
+        ok = false;
+    }
+    return ok;
+}
+
+typedef struct WdosExtractState {
+    Ext2Volume *volume;
+    const char *dos_path;
+    const char *host_path;
+    uint32_t depth;
+    uint64_t *files_extracted;
+    char *error;
+    size_t error_size;
+} WdosExtractState;
+
+static bool host_extract_directory(WdosExtractState *state, uint32_t directory_inode);
+
+static int host_extract_visitor(const char *name, uint8_t file_type, uint32_t inode, void *context) {
+    (void)file_type;
+    WdosExtractState *state = (WdosExtractState *)context;
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
+        return 0;
+    }
+    if (!host_entry_name_is_safe(name)) {
+        snprintf(state->error, state->error_size, "unsafe DOS entry name '%s'", name);
+        return 1;
+    }
+    char host_child[WDOS_HOST_PATH_MAX];
+    if (!host_join_path(state->host_path, name, host_child, sizeof(host_child))) {
+        snprintf(state->error, state->error_size, "host path is too long for '%s'", name);
+        return 1;
+    }
+    char dos_child[WDOS_HOST_DOS_PATH_MAX];
+    bool root_directory = strcmp(state->dos_path, "/") == 0;
+    size_t dos_path_length = strlen(state->dos_path);
+    size_t name_length = strlen(name);
+    size_t child_length = root_directory
+        ? 1 + name_length
+        : dos_path_length + 1 + name_length;
+    if (child_length + 1 > sizeof(dos_child)) {
+        snprintf(state->error, state->error_size, "DOS path is too long for '%s'", name);
+        return 1;
+    }
+    if (root_directory) {
+        snprintf(dos_child, sizeof(dos_child), "/%s", name);
+    } else {
+        snprintf(dos_child, sizeof(dos_child), "%s/%s", state->dos_path, name);
+    }
+    Ext2Stat stat;
+    int result = ext2_get_stat(state->volume, inode, &stat);
+    if (result != EXT2_OK) {
+        snprintf(state->error, state->error_size, "cannot stat '%s' (%d)", dos_child, result);
+        return 1;
+    }
+    uint32_t type = stat.mode & EXT2_MODE_TYPE_MASK;
+    if (type == EXT2_MODE_DIR) {
+        if (state->depth >= WDOS_HOST_EXTRACT_MAX_DEPTH) {
+            snprintf(state->error, state->error_size, "directory nesting too deep at '%s'", dos_child);
+            return 1;
+        }
+        if (!wdos_host_make_directories(host_child, state->error, state->error_size)) {
+            return 1;
+        }
+        WdosExtractState child = *state;
+        child.dos_path = dos_child;
+        child.host_path = host_child;
+        child.depth = state->depth + 1;
+        if (!host_extract_directory(&child, inode)) {
+            return 1;
+        }
+    } else if (type == EXT2_MODE_FILE) {
+        if (!host_extract_file(
+            state->volume,
+            inode,
+            stat.size,
+            host_child,
+            state->error,
+            state->error_size
+        )) {
+            return 1;
+        }
+        (*state->files_extracted)++;
+    } else {
+        snprintf(state->error, state->error_size, "unsupported entry type for '%s'", dos_child);
+        return 1;
+    }
+    return 0;
+}
+
+static bool host_extract_directory(WdosExtractState *state, uint32_t directory_inode) {
+    int result = ext2_read_dir(state->volume, directory_inode, host_extract_visitor, state);
+    if (result == EXT2_OK) {
+        return true;
+    }
+    if (result == 1) {
+        return false;
+    }
+    snprintf(state->error, state->error_size, "cannot read directory '%s' (%d)", state->dos_path, result);
+    return false;
+}
+
+bool wdos_host_extract_path(
+    Ext2Volume *volume,
+    const char *dos_path,
+    const char *host_path,
+    uint64_t *files_extracted,
+    char *error,
+    size_t error_size
+) {
+    if (volume == NULL || dos_path == NULL || host_path == NULL || host_path[0] == '\0') {
+        host_set_error(error, error_size, "invalid extraction arguments");
+        return false;
+    }
+    char normalized[256];
+    if (strcmp(dos_path, "/") == 0) {
+        strcpy(normalized, "/");
+    } else if (!wdos_host_normalize_path(dos_path, normalized, sizeof(normalized))) {
+        host_set_error(error, error_size, "invalid DOS path");
+        return false;
+    }
+    uint32_t inode = EXT2_ROOT_INODE;
+    if (strcmp(normalized, "/") != 0) {
+        int result = ext2_resolve(volume, EXT2_ROOT_INODE, normalized, &inode);
+        if (result != EXT2_OK) {
+            snprintf(error, error_size, "cannot resolve '%s' (%d)", normalized, result);
+            return false;
+        }
+    }
+    Ext2Stat stat;
+    int result = ext2_get_stat(volume, inode, &stat);
+    if (result != EXT2_OK) {
+        snprintf(error, error_size, "cannot stat '%s' (%d)", normalized, result);
+        return false;
+    }
+    uint64_t count = 0;
+    bool ok = false;
+    uint32_t type = stat.mode & EXT2_MODE_TYPE_MASK;
+    if (type == EXT2_MODE_DIR) {
+        if (wdos_host_make_directories(host_path, error, error_size)) {
+            WdosExtractState state;
+            state.volume = volume;
+            state.dos_path = normalized;
+            state.host_path = host_path;
+            state.depth = 0;
+            state.files_extracted = &count;
+            state.error = error;
+            state.error_size = error_size;
+            ok = host_extract_directory(&state, inode);
+        }
+    } else if (type == EXT2_MODE_FILE) {
+        ok = host_extract_file(volume, inode, stat.size, host_path, error, error_size);
+        if (ok) {
+            count = 1;
+        }
+    } else {
+        snprintf(error, error_size, "unsupported entry type for '%s'", normalized);
+    }
+    if (ok && files_extracted != NULL) {
+        *files_extracted = count;
+    }
+    return ok;
+}
+
 bool wdos_host_make_directory(const char *path, char *error, size_t error_size) {
     if (path == NULL || path[0] == '\0') {
         return true;
@@ -470,4 +768,59 @@ bool wdos_host_make_directory(const char *path, char *error, size_t error_size) 
     }
     return true;
 #endif
+}
+
+bool wdos_host_make_directories(const char *path, char *error, size_t error_size) {
+    if (path == NULL) {
+        host_set_error(error, error_size, "invalid output directory");
+        return false;
+    }
+    size_t length = strlen(path);
+    if (length == 0) {
+        return true;
+    }
+    if (length >= WDOS_HOST_PATH_MAX) {
+        host_set_error(error, error_size, "output path is too long");
+        return false;
+    }
+    char buffer[WDOS_HOST_PATH_MAX];
+    memcpy(buffer, path, length + 1);
+    size_t start = 0;
+    if (length >= 3 && buffer[1] == ':'
+        && (buffer[2] == '/' || buffer[2] == '\\')) {
+        start = 3;
+    } else if (buffer[0] == '/' || buffer[0] == '\\') {
+        start = 1;
+    }
+    for (size_t index = start; index <= length; index++) {
+        char character = buffer[index];
+        if (character != '/' && character != '\\' && character != '\0') {
+            continue;
+        }
+        if (index == 0 || (buffer[index - 1] == '/' || buffer[index - 1] == '\\')) {
+            if (character == '\0') {
+                break;
+            }
+            continue;
+        }
+        if ((index == 1 && (buffer[0] == '/' || buffer[0] == '\\'))
+            || (index == 2 && buffer[1] == ':')
+            || (index == 3 && buffer[1] == ':' && (buffer[2] == '/' || buffer[2] == '\\'))) {
+            if (character == '\0') {
+                break;
+            }
+            continue;
+        }
+        char saved = buffer[index];
+        buffer[index] = '\0';
+        bool ok = wdos_host_make_directory(buffer, error, error_size);
+        buffer[index] = saved;
+        if (!ok) {
+            return false;
+        }
+        if (character == '\0') {
+            break;
+        }
+    }
+    return true;
 }

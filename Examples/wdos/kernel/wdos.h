@@ -45,6 +45,12 @@ typedef struct WdosShell {
     uint32_t last_status;
 } WdosShell;
 
+typedef struct WdosTerminalMode {
+    uint32_t flags;
+    uint8_t vmin;
+    uint8_t vtime;
+} WdosTerminalMode;
+
 // Platform and console primitives (wdos_main.c / wdos_console.c).
 uint64_t wdos_memory_size(void);
 uint64_t wdos_mmio_base(void);
@@ -53,6 +59,11 @@ void wdos_console_putc(char character);
 void wdos_console_write(const char *data, size_t length);
 void wdos_console_puts(const char *text);
 int wdos_console_getc(void);
+void wdos_console_reset_terminal(void);
+void wdos_console_get_terminal(WdosTerminalMode *mode);
+void wdos_console_set_terminal(const WdosTerminalMode *mode);
+void wdos_console_get_winsize(uint16_t *rows, uint16_t *columns);
+int wdos_console_read(char *buffer, size_t capacity);
 void wdos_halt(void);
 void wdos_set_vector_base(uint64_t address);
 void wdos_invoke_program(uint64_t entry, uint64_t stack_top, uint64_t argc, uint64_t argv);

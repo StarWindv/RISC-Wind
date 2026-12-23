@@ -7,7 +7,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/time.h>
+#include <termios.h>
 #include <unistd.h>
 
 #include "../include/wdos_abi.h"
@@ -107,6 +110,175 @@ int unlink(const char *pathname) {
         0,
         0
     ));
+}
+
+int ftruncate(int fd, off_t length) {
+    if (length < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return (int)syscall_or_errno(raw_syscall(
+        WDOS_SYSCALL_FTRUNCATE,
+        (long)fd,
+        (long)length,
+        0,
+        0,
+        0
+    ));
+}
+
+int isatty(int fd) {
+    if (fd >= 0 && fd <= 2) {
+        return 1;
+    }
+    errno = EBADF;
+    return 0;
+}
+
+static struct termios wdos_termios;
+static bool wdos_termios_initialized = false;
+
+static void wdos_termios_ensure(void) {
+    if (wdos_termios_initialized) {
+        return;
+    }
+    memset(&wdos_termios, 0, sizeof(wdos_termios));
+    wdos_termios.c_iflag = ICRNL | IXON;
+    wdos_termios.c_oflag = OPOST | ONLCR;
+    wdos_termios.c_cflag = CS8 | CREAD;
+    wdos_termios.c_lflag = ECHO | ICANON | ISIG | IEXTEN;
+    wdos_termios.c_cc[VEOF] = 0x04;
+    wdos_termios.c_cc[VERASE] = 0x7F;
+    wdos_termios.c_cc[VINTR] = 0x03;
+    wdos_termios.c_cc[VKILL] = 0x15;
+    wdos_termios.c_cc[VMIN] = 1;
+    wdos_termios.c_cc[VTIME] = 0;
+    wdos_termios_initialized = true;
+}
+
+static bool wdos_console_fd(int fd) {
+    return fd >= 0 && fd <= 2;
+}
+
+int tcgetattr(int fd, struct termios *attributes) {
+    if (!wdos_console_fd(fd) || attributes == NULL) {
+        errno = ENOTTY;
+        return -1;
+    }
+    long packed = raw_syscall(
+        WDOS_SYSCALL_IOCTL,
+        (long)fd,
+        WDOS_IOCTL_GET_TERMIOS,
+        0,
+        0,
+        0
+    );
+    if (packed < 0) {
+        errno = (int)(-packed);
+        return -1;
+    }
+    wdos_termios_ensure();
+    wdos_termios.c_lflag &= ~(tcflag_t)(ICANON | ECHO);
+    if (((uint32_t)packed & WDOS_TTY_FLAG_CANONICAL) != 0) {
+        wdos_termios.c_lflag |= ICANON;
+    }
+    if (((uint32_t)packed & WDOS_TTY_FLAG_ECHO) != 0) {
+        wdos_termios.c_lflag |= ECHO;
+    }
+    wdos_termios.c_cc[VMIN] = (cc_t)((packed >> 8) & 0xFF);
+    wdos_termios.c_cc[VTIME] = (cc_t)((packed >> 16) & 0xFF);
+    *attributes = wdos_termios;
+    return 0;
+}
+
+int tcsetattr(int fd, int actions, const struct termios *attributes) {
+    if (!wdos_console_fd(fd)) {
+        errno = ENOTTY;
+        return -1;
+    }
+    if (actions != TCSANOW && actions != TCSADRAIN && actions != TCSAFLUSH) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (attributes == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    wdos_termios_ensure();
+    wdos_termios = *attributes;
+    uint32_t packed = (uint32_t)attributes->c_cc[VMIN] << 8
+        | (uint32_t)attributes->c_cc[VTIME] << 16;
+    if ((attributes->c_lflag & ICANON) != 0) {
+        packed |= WDOS_TTY_FLAG_CANONICAL;
+    }
+    if ((attributes->c_lflag & ECHO) != 0) {
+        packed |= WDOS_TTY_FLAG_ECHO;
+    }
+    long result = raw_syscall(
+        WDOS_SYSCALL_IOCTL,
+        (long)fd,
+        WDOS_IOCTL_SET_TERMIOS,
+        (long)packed,
+        0,
+        0
+    );
+    if (result < 0) {
+        errno = (int)(-result);
+        return -1;
+    }
+    return 0;
+}
+
+int ioctl(int fd, unsigned long op, void *param) {
+    if (op == TIOCGWINSZ) {
+        if (!wdos_console_fd(fd)) {
+            errno = ENOTTY;
+            return -1;
+        }
+        if (param == NULL) {
+            errno = EINVAL;
+            return -1;
+        }
+        long packed = raw_syscall(
+            WDOS_SYSCALL_IOCTL,
+            (long)fd,
+            WDOS_IOCTL_GET_WINSIZE,
+            0,
+            0,
+            0
+        );
+        if (packed < 0) {
+            errno = (int)(-packed);
+            return -1;
+        }
+        struct winsize *size = (struct winsize *)param;
+        memset(size, 0, sizeof(*size));
+        size->ws_row = (unsigned short)(((unsigned long)packed >> 16) & 0xFFFFUL);
+        size->ws_col = (unsigned short)((unsigned long)packed & 0xFFFFUL);
+        return 0;
+    }
+    errno = ENOTTY;
+    return -1;
+}
+
+int gettimeofday(struct timeval *__restrict now, void *__restrict tz) {
+    (void)tz;
+    if (now == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    uint64_t mmio_base = *(volatile uint64_t *)(uintptr_t)0x18ULL;
+    if (mmio_base == 0) {
+        mmio_base = 0x10000000ULL;
+    }
+    uint64_t frequency = *(volatile uint64_t *)(uintptr_t)(mmio_base + 0x1000ULL);
+    if (frequency == 0) {
+        frequency = 1000000ULL;
+    }
+    uint64_t ticks = *(volatile uint64_t *)(uintptr_t)(mmio_base + 0x1010ULL);
+    now->tv_sec = (time_t)(ticks / frequency);
+    now->tv_usec = (suseconds_t)(((ticks % frequency) * 1000000ULL) / frequency);
+    return 0;
 }
 
 int brk(void *addr) {

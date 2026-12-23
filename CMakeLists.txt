@@ -132,6 +132,8 @@ add_executable(wdos_mkimage Examples/wdos/tools/wdos_mkimage.c Examples/wdos/too
 target_link_libraries(wdos_mkimage PRIVATE ext2_core)
 add_executable(wdos_put Examples/wdos/tools/wdos_put.c Examples/wdos/tools/wdos_host.c)
 target_link_libraries(wdos_put PRIVATE ext2_core)
+add_executable(wdos_get Examples/wdos/tools/wdos_get.c Examples/wdos/tools/wdos_host.c)
+target_link_libraries(wdos_get PRIVATE ext2_core)
 
 add_executable(macro_test Lib/macro_test.c)
 target_link_libraries(macro_test PRIVATE assembler_core cpu_core)

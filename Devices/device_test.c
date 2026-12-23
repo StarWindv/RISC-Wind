@@ -24,11 +24,23 @@ struct TestSink {
     size_t length;
 };
 
+struct TestSize {
+    uint16_t rows;
+    uint16_t columns;
+};
+
 static void test_sink_write(void *context, const uint8_t *bytes, size_t length) {
     struct TestSink *sink = (struct TestSink *)context;
     for (size_t index = 0; index < length && sink->length < sizeof(sink->bytes); index++) {
         sink->bytes[sink->length++] = bytes[index];
     }
+}
+
+static bool test_sink_size(void *context, uint16_t *rows, uint16_t *columns) {
+    struct TestSize *size = (struct TestSize *)context;
+    *rows = size->rows;
+    *columns = size->columns;
+    return true;
 }
 
 static void write_le64(uint8_t *destination, uint64_t value) {
@@ -77,6 +89,7 @@ int main(void) {
     Terminal_t terminal;
     terminal.context = &sink;
     terminal.write = test_sink_write;
+    terminal.get_size = NULL;
 
     TerminalDevice_t terminal_device;
     test_check(terminal_device_init(&terminal_device, &terminal), "init terminal device");
@@ -108,6 +121,40 @@ int main(void) {
         mmio_bus_read64(&bus, MMIO_TERMINAL_BASE + TERMINAL_MMIO_REGISTER_STATUS, &value) == MMIO_RESULT_OK
             && value == 1,
         "terminal STATUS MMIO reads ready"
+    );
+    test_check(
+        mmio_bus_read64(&bus, MMIO_TERMINAL_BASE + TERMINAL_MMIO_REGISTER_ROWS, &value) == MMIO_RESULT_OK
+            && value == TERMINAL_DEFAULT_ROWS
+            && mmio_bus_read64(&bus, MMIO_TERMINAL_BASE + TERMINAL_MMIO_REGISTER_COLUMNS, &value) == MMIO_RESULT_OK
+            && value == TERMINAL_DEFAULT_COLUMNS,
+        "terminal size MMIO falls back to defaults"
+    );
+    struct TestSize size = { 40, 120 };
+    Terminal_t sized_terminal;
+    sized_terminal.context = &size;
+    sized_terminal.write = test_sink_write;
+    sized_terminal.get_size = test_sink_size;
+    TerminalDevice_t sized_device;
+    test_check(
+        terminal_device_init(&sized_device, &sized_terminal),
+        "init sized terminal device"
+    );
+    MMIODevice_t sized_mmio = terminal_device_mmio(&sized_device);
+    uint64_t rows_value = 0;
+    uint64_t columns_value = 0;
+    test_check(
+        sized_mmio.read(sized_mmio.context, TERMINAL_MMIO_REGISTER_ROWS, &rows_value)
+            && sized_mmio.read(sized_mmio.context, TERMINAL_MMIO_REGISTER_COLUMNS, &columns_value)
+            && rows_value == 40 && columns_value == 120,
+        "terminal size MMIO reads host dimensions"
+    );
+    size.rows = 31;
+    size.columns = 101;
+    test_check(
+        sized_mmio.read(sized_mmio.context, TERMINAL_MMIO_REGISTER_ROWS, &rows_value)
+            && sized_mmio.read(sized_mmio.context, TERMINAL_MMIO_REGISTER_COLUMNS, &columns_value)
+            && rows_value == 31 && columns_value == 101,
+        "terminal size MMIO refreshes on each read"
     );
     MMIOBus_t custom_bus;
     mmio_bus_init_with_base(&custom_bus, 0x200000000ULL);

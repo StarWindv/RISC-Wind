@@ -59,6 +59,7 @@ static void close_all_files(void) {
 void wdos_syscalls_begin(WdosShell *shell, uint64_t heap_base) {
     active_shell = shell;
     close_all_files();
+    wdos_console_reset_terminal();
     uint64_t limit = shell->memory_size > WDOS_PROGRAM_STACK_RESERVE
         ? shell->memory_size - WDOS_PROGRAM_STACK_RESERVE
         : 0;
@@ -72,6 +73,7 @@ void wdos_syscalls_begin(WdosShell *shell, uint64_t heap_base) {
 
 void wdos_syscalls_end(void) {
     close_all_files();
+    wdos_console_reset_terminal();
     active_shell = NULL;
 }
 
@@ -195,31 +197,7 @@ static long syscall_read(uint64_t fd, uint64_t buffer_address, uint64_t count) {
         return -WDOS_EINVAL;
     }
     if (fd == 0) {
-        char *buffer = (char *)(uintptr_t)buffer_address;
-        uint64_t length = 0;
-        while (length + 1 < count) {
-            int character = wdos_console_getc();
-            if (character == 0x0A || character == 0x0D) {
-                wdos_console_puts("\r\n");
-                buffer[length++] = '\n';
-                break;
-            }
-            if (character == 0x08 || character == 0x7F) {
-                if (length > 0) {
-                    length--;
-                    wdos_console_puts("\b \b");
-                }
-                continue;
-            }
-            if (character == 0x04 && length == 0) {
-                break;
-            }
-            if (character >= 0x20) {
-                buffer[length++] = (char)character;
-                wdos_console_putc((char)character);
-            }
-        }
-        return (long)length;
+        return (long)wdos_console_read((char *)(uintptr_t)buffer_address, (size_t)count);
     }
     WdosProgramFile *entry = lookup_file(fd);
     if (entry == NULL) {
@@ -332,6 +310,59 @@ static long syscall_brk(uint64_t requested) {
     return (long)program_break;
 }
 
+static long syscall_ftruncate(uint64_t fd, uint64_t length_value) {
+    WdosProgramFile *entry = lookup_file(fd);
+    if (entry == NULL) {
+        return -WDOS_EBADF;
+    }
+    if ((entry->flags & WDOS_O_ACCMODE) == WDOS_O_RDONLY) {
+        return -WDOS_EBADF;
+    }
+    int64_t length = (int64_t)length_value;
+    if (length < 0) {
+        return -WDOS_EINVAL;
+    }
+    int result = ext2_file_truncate(&entry->file, (uint64_t)length);
+    if (result != EXT2_OK) {
+        return syscall_error(result);
+    }
+    return 0;
+}
+
+static long syscall_ioctl(uint64_t fd, uint64_t request, uint64_t value) {
+    if (fd > 2) {
+        return -WDOS_ENOTTY;
+    }
+    switch (request) {
+        case WDOS_IOCTL_GET_TERMIOS: {
+            WdosTerminalMode mode;
+            wdos_console_get_terminal(&mode);
+            return (long)mode.flags
+                | ((long)mode.vmin << 8)
+                | ((long)mode.vtime << 16);
+        }
+        case WDOS_IOCTL_SET_TERMIOS: {
+            if (value > 0xFFFFFFULL) {
+                return -WDOS_EINVAL;
+            }
+            WdosTerminalMode mode;
+            mode.flags = (uint32_t)(value & 0xFFU);
+            mode.vmin = (uint8_t)((value >> 8) & 0xFFU);
+            mode.vtime = (uint8_t)((value >> 16) & 0xFFU);
+            wdos_console_set_terminal(&mode);
+            return 0;
+        }
+        case WDOS_IOCTL_GET_WINSIZE: {
+            uint16_t rows = 0;
+            uint16_t columns = 0;
+            wdos_console_get_winsize(&rows, &columns);
+            return ((long)rows << 16) | (long)columns;
+        }
+        default:
+            return -WDOS_ENOTTY;
+    }
+}
+
 static long syscall_unlink(uint64_t path_address) {
     if (active_shell == NULL || !active_shell->volume_mounted || path_address == 0) {
         return -WDOS_EINVAL;
@@ -379,6 +410,10 @@ long wdos_syscall_dispatch(
             return syscall_brk(argument0);
         case WDOS_SYSCALL_UNLINK:
             return syscall_unlink(argument0);
+        case WDOS_SYSCALL_FTRUNCATE:
+            return syscall_ftruncate(argument0, argument1);
+        case WDOS_SYSCALL_IOCTL:
+            return syscall_ioctl(argument0, argument1, argument2);
         case WDOS_SYSCALL_EXIT:
             return 0;
         default:

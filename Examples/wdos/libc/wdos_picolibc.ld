@@ -18,6 +18,7 @@ SECTIONS {
     .fini_array : {
         *(.fini_array)
         *(.fini_array.*)
+        *(.fini_array_onexit)
         *(.dtors)
     }
     .data 0x900000 : {

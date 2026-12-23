@@ -66,8 +66,8 @@ endfunction()
 
 run_wdos_session("${SOURCEDIR}/Examples/wdos/tests/session1.txt" 800000000 SESSION1_OUTPUT)
 
-require_text("${SESSION1_OUTPUT}" "wdos 0.1 - RISC-Wind disk operating system" "session1 version")
-require_text("${SESSION1_OUTPUT}" "wdos: mounted ext2 volume 'wdos'" "session1 mounted")
+require_text("${SESSION1_OUTPUT}" "Wind Disk Operating System 0.0.1" "session1 version")
+require_text("${SESSION1_OUTPUT}" "[WDOS] mounted ext2 volume 'wdos'" "session1 mounted")
 require_text("${SESSION1_OUTPUT}" "hello wdos" "session1 redirect and cat")
 require_text("${SESSION1_OUTPUT}" "renamed.txt" "session1 mv")
 require_text("${SESSION1_OUTPUT}" "copy.txt" "session1 cp")
@@ -91,7 +91,7 @@ endif()
 
 run_wdos_session("${SOURCEDIR}/Examples/wdos/tests/session2.txt" 800000000 SESSION2_OUTPUT)
 
-require_text("${SESSION2_OUTPUT}" "wdos: mounted ext2 volume 'wdos'" "session2 mounted")
+require_text("${SESSION2_OUTPUT}" "[WDOS] mounted ext2 volume 'wdos'" "session2 mounted")
 require_text("${SESSION2_OUTPUT}" "hello wdos" "session2 persistence")
 require_text("${SESSION2_OUTPUT}" "copy.txt" "session2 sub directory persistence")
 require_text("${SESSION2_OUTPUT}" "format: created ext2 volume" "session2 format")

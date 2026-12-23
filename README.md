@@ -291,7 +291,7 @@ BootLoader 和 guest 库都从 `0x18` 读取 MMIO 基址:
 
 | 基址 + 偏移   | 设备                  | 主要寄存器                                                                                                |
 |---------------|-----------------------|-----------------------------------------------------------------------------------------------------------|
-| `+0x0000`     | 终端 `Terminal`       | `+0x00 TX`、`+0x08 STATUS`                                                                                |
+| `+0x0000`     | 终端 `Terminal`       | `+0x00 TX`、`+0x08 STATUS`、`+0x10 ROWS`、`+0x18 COLUMNS`                                                 |
 | `+0x1000`     | 时钟 `Clock`          | `+0x00 FREQUENCY`、`+0x08 CONTROL`、`+0x10 TICKS`、`+0x18 COMPARE`                                        |
 | `+0x2000`     | MMU 配置              | `+0x00 START`、`+0x08 LENGTH`、`+0x10 PERMISSIONS`、`+0x18 COMMAND`、`+0x20 STATUS`、`+0x28 REGION_COUNT` |
 | `+0x3000`     | 中断控制器 `INTC`     | `+0x00 PENDING`、`+0x08 ENABLE`、`+0x10 CLEAR`、`+0x18 TRIGGER`                                           |
@@ -323,7 +323,8 @@ MMU 权限、BootLoader 细节和异常/中断语义见 [`arch-guide.md`](arch-g
 ### 终端输出、内存与 MMIO I/O
 
 - **终端输出**: 向 `mmio_base + 0x00` (`TX`) 写入 64-bit 值, 终端把低 8 位作为字符输出; 
-  `mmio_base + 0x08` (`STATUS`) bit0 恒为 1. 终端只写, 没有输入寄存器. 默认 `mmio_base` 为 `0x10000000` (guest 从 0x18 读取). 
+  `mmio_base + 0x08` (`STATUS`) bit0 恒为 1; `mmio_base + 0x10` (`ROWS`) 和 `mmio_base + 0x18` (`COLUMNS`)
+  为只读寄存器, 每次读取时查询宿主控制台的可见行列数, 非控制台时回退 `24x80`. 终端没有输入寄存器. 默认 `mmio_base` 为 `0x10000000` (guest 从 0x18 读取). 
 - **键盘输入**: 键盘控制器 MMIO 位于 `mmio_base + 0x4000`, 提供 `DATA`/`STATUS`/`CONTROL` 与 1 MiB 输出 FIFO;
   控制器内置 Wind MCU 执行可替换固件, 将宿主 raw 按键事件转换为 UTF-8 字节(含特殊键序列)并入队, 
   可触发 INTC Keyboard 线(line 3, 向量 19). 宿主终端只负责采集按键, 回显与行编辑由 guest 负责;

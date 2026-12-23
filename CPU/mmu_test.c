@@ -188,6 +188,7 @@ int main(void) {
     Terminal_t terminal;
     terminal.context = &sink;
     terminal.write = test_sink_write;
+    terminal.get_size = NULL;
     cpu_attach_terminal(cpu, &terminal);
 
     bool wrote = write_cpu_word(cpu, 0x100, MK_INST(NORMAL, BASE, STR, NR1, 0, NR2, 0, 0));

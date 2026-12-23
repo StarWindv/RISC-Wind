@@ -239,6 +239,30 @@ static void test_basic_volume(void) {
         "content preserved after truncate"
     );
 
+    // Truncate and extend again: bytes beyond the old end must read as zero.
+    Ext2File trunc_file;
+    test_check(
+        ext2_create_file(volume, docs_inode, "truncate.txt", &trunc_file) == EXT2_OK,
+        "create /docs/truncate.txt"
+    );
+    written = 0;
+    test_check(
+        ext2_file_write(&trunc_file, 0, "abcdef", 6, &written) == EXT2_OK && written == 6,
+        "write /docs/truncate.txt"
+    );
+    test_check(ext2_file_truncate(&trunc_file, 3) == EXT2_OK, "shrink /docs/truncate.txt");
+    test_check(ext2_file_truncate(&trunc_file, 5) == EXT2_OK, "extend /docs/truncate.txt");
+    uint8_t extend_check[5];
+    uint64_t extend_read = 0;
+    test_check(
+        ext2_file_read(&trunc_file, 0, extend_check, sizeof(extend_check), &extend_read) == EXT2_OK
+            && extend_read == 5
+            && memcmp(extend_check, "abc\0\0", 5) == 0,
+        "extended tail reads as zero"
+    );
+    test_check(ext2_close(&trunc_file) == EXT2_OK, "close /docs/truncate.txt");
+    test_check(ext2_delete_file(volume, docs_inode, "truncate.txt") == EXT2_OK, "delete /docs/truncate.txt");
+
     // Rename within a directory and across directories.
     test_check(
         ext2_rename(volume, docs_inode, "hello.txt", docs_inode, "greeting.txt") == EXT2_OK,

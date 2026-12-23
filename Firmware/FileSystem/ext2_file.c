@@ -193,6 +193,28 @@ int ext2_file_write(
     return EXT2_OK;
 }
 
+static int ext2_file_zero_block_tail(Ext2Volume *volume, Ext2File *file, uint64_t offset, uint64_t limit) {
+    uint64_t block_size = volume->block_size;
+    uint32_t logical = (uint32_t)(offset / block_size);
+    uint32_t start = (uint32_t)(offset % block_size);
+    uint32_t end = (uint32_t)(limit - (uint64_t)logical * block_size);
+    uint32_t preferred_group = ext2_inode_group(volume, file->inode);
+    uint32_t physical = 0;
+    int result = ext2_inode_map_block(volume, file->inode_data, logical, false, preferred_group, &physical);
+    if (result != EXT2_OK || physical == 0) {
+        return result;
+    }
+    uint8_t *block = ext2_cache_get(volume, physical);
+    if (block == NULL) {
+        return EXT2_ERR_IO;
+    }
+    for (uint32_t index = start; index < end; index++) {
+        block[index] = 0;
+    }
+    ext2_cache_mark_dirty(volume, physical);
+    return EXT2_OK;
+}
+
 int ext2_file_truncate(Ext2File *file, uint64_t new_size) {
     if (file == NULL || file->volume == NULL) {
         return EXT2_ERR_INVALID;
@@ -201,9 +223,25 @@ int ext2_file_truncate(Ext2File *file, uint64_t new_size) {
         return EXT2_ERR_ISDIR;
     }
     Ext2Volume *volume = file->volume;
+    uint64_t old_size = ext2_file_size(file);
     int result = ext2_inode_truncate_blocks(volume, file->inode_data, new_size);
     if (result != EXT2_OK) {
         return result;
+    }
+    uint64_t block_size = volume->block_size;
+    if (new_size < old_size && new_size > 0 && (new_size % block_size) != 0) {
+        uint64_t block_end = new_size + (block_size - new_size % block_size);
+        result = ext2_file_zero_block_tail(volume, file, new_size, block_end);
+        if (result != EXT2_OK) {
+            return result;
+        }
+    } else if (new_size > old_size && old_size > 0 && (old_size % block_size) != 0) {
+        uint64_t block_end = old_size + (block_size - old_size % block_size);
+        uint64_t zero_end = new_size < block_end ? new_size : block_end;
+        result = ext2_file_zero_block_tail(volume, file, old_size, zero_end);
+        if (result != EXT2_OK) {
+            return result;
+        }
     }
     result = ext2_inode_write(volume, file->inode, file->inode_data);
     if (result != EXT2_OK) {

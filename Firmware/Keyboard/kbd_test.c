@@ -239,6 +239,7 @@ static void run_scenario(
     Terminal_t terminal;
     terminal.context = &sink;
     terminal.write = sink_write;
+    terminal.get_size = NULL;
     TerminalDevice_t terminal_device;
     terminal_device_init(&terminal_device, &terminal);
 

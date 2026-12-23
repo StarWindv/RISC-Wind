@@ -19,6 +19,27 @@
 #define WDOS_SYSCALL_LSEEK 5
 #define WDOS_SYSCALL_BRK 6
 #define WDOS_SYSCALL_UNLINK 7
+#define WDOS_SYSCALL_FTRUNCATE 8
+#define WDOS_SYSCALL_IOCTL 9
+
+// Terminal ioctl requests (WDOS_SYSCALL_IOCTL: arg0 = fd, arg1 = request,
+// arg2 = request-specific scalar or packed mode value).
+//
+// GET_TERMIOS returns and SET_TERMIOS accepts:
+//   bits 0..7   flags (WDOS_TTY_FLAG_*)
+//   bits 8..15  VMIN
+//   bits 16..23 VTIME
+// GET_WINSIZE returns (rows << 16) | columns.
+#define WDOS_IOCTL_GET_TERMIOS 1
+#define WDOS_IOCTL_SET_TERMIOS 2
+#define WDOS_IOCTL_GET_WINSIZE 3
+
+#define WDOS_TTY_FLAG_CANONICAL 0x01
+#define WDOS_TTY_FLAG_ECHO 0x02
+
+// Fallback terminal geometry used when the terminal device reports no size.
+#define WDOS_TTY_COLUMNS 80
+#define WDOS_TTY_ROWS 24
 
 #define WDOS_O_RDONLY 0
 #define WDOS_O_WRONLY 1
@@ -44,6 +65,7 @@
 #define WDOS_EISDIR 21
 #define WDOS_EINVAL 22
 #define WDOS_EMFILE 24
+#define WDOS_ENOTTY 25
 #define WDOS_EFBIG 27
 #define WDOS_ENOSPC 28
 #define WDOS_ESPIPE 29

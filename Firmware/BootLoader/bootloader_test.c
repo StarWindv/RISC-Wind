@@ -255,6 +255,7 @@ static void run_case(const char *label, uint64_t config_mmio_base, const uint8_t
     Terminal_t terminal;
     terminal.context = &sink;
     terminal.write = test_sink_write;
+    terminal.get_size = NULL;
     cpu_attach_terminal(cpu, &terminal);
 
     TerminalDevice_t terminal_device;

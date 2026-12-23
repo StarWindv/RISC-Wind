@@ -243,6 +243,7 @@ static void test_double_fault_and_invalid_csr(void) {
     Terminal_t terminal;
     terminal.context = &sink;
     terminal.write = test_sink_write;
+    terminal.get_size = NULL;
     cpu_attach_terminal(cpu, &terminal);
 
     run_cpu(cpu);

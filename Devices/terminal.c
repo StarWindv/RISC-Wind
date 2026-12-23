@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <windows.h>
 
 
 static void terminal_host_stdout_write(void *context, const uint8_t *bytes, size_t length) {
@@ -12,10 +13,35 @@ static void terminal_host_stdout_write(void *context, const uint8_t *bytes, size
     }
 }
 
+static bool terminal_host_stdout_size(void *context, uint16_t *rows, uint16_t *columns) {
+    (void)context;
+    if (rows == NULL || columns == NULL) {
+        return false;
+    }
+    HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (output == NULL || output == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    if (!GetConsoleScreenBufferInfo(output, &info)) {
+        return false;
+    }
+    int visible_rows = info.srWindow.Bottom - info.srWindow.Top + 1;
+    int visible_columns = info.srWindow.Right - info.srWindow.Left + 1;
+    if (visible_rows <= 0 || visible_columns <= 0
+        || visible_rows > 0xFFFF || visible_columns > 0xFFFF) {
+        return false;
+    }
+    *rows = (uint16_t)visible_rows;
+    *columns = (uint16_t)visible_columns;
+    return true;
+}
+
 Terminal_t terminal_host_stdout(void) {
     Terminal_t terminal;
     terminal.context = NULL;
     terminal.write = terminal_host_stdout_write;
+    terminal.get_size = terminal_host_stdout_size;
     return terminal;
 }
 
@@ -37,10 +63,38 @@ void terminal_write_string(Terminal_t *terminal, const char *text) {
     terminal_write_bytes(terminal, (const uint8_t *)text, strlen(text));
 }
 
+void terminal_get_size(const Terminal_t *terminal, uint16_t *rows, uint16_t *columns) {
+    if (rows == NULL || columns == NULL) {
+        return;
+    }
+    *rows = TERMINAL_DEFAULT_ROWS;
+    *columns = TERMINAL_DEFAULT_COLUMNS;
+    if (terminal == NULL || terminal->get_size == NULL) {
+        return;
+    }
+    uint16_t current_rows = 0;
+    uint16_t current_columns = 0;
+    if (!terminal->get_size(terminal->context, &current_rows, &current_columns)) {
+        return;
+    }
+    if (current_rows == 0 || current_columns == 0) {
+        return;
+    }
+    *rows = current_rows;
+    *columns = current_columns;
+}
+
 static bool terminal_mmio_read(void *context, uint64_t offset, uint64_t *value) {
-    (void)context;
+    TerminalDevice_t *device = (TerminalDevice_t *)context;
     if (offset == TERMINAL_MMIO_REGISTER_STATUS) {
         *value = 1ULL;
+        return true;
+    }
+    if (offset == TERMINAL_MMIO_REGISTER_ROWS || offset == TERMINAL_MMIO_REGISTER_COLUMNS) {
+        uint16_t rows = 0;
+        uint16_t columns = 0;
+        terminal_get_size(device->terminal, &rows, &columns);
+        *value = offset == TERMINAL_MMIO_REGISTER_ROWS ? (uint64_t)rows : (uint64_t)columns;
         return true;
     }
     return false;

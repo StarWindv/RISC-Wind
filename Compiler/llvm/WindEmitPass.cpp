@@ -431,9 +431,39 @@ bool WindEmitPass::doFinalization(Module &M) {
   }
   emitRuntimeHelpers(Out);
   const DataLayout &DL = M.getDataLayout();
-  std::vector<const GlobalVariable *> RoGlobals;
-  std::vector<const GlobalVariable *> RwGlobals;
-  std::vector<const GlobalVariable *> BssGlobals;
+
+  struct GlobalGroup {
+    std::string Section;
+    bool Initialized;
+    const char *Permission;
+    bool ReserveOnly;
+    std::vector<const GlobalVariable *> Globals;
+  };
+  auto addGlobal = [](std::vector<GlobalGroup> &Groups,
+                      const GlobalVariable *GV, bool Initialized,
+                      const char *Permission, bool ReserveOnly) {
+    std::string Section = GV->getSection().str();
+    for (GlobalGroup &Group : Groups) {
+      if (Group.Initialized == Initialized &&
+          Group.ReserveOnly == ReserveOnly &&
+          Group.Permission == std::string(Permission) &&
+          Group.Section == Section) {
+        Group.Globals.push_back(GV);
+        return;
+      }
+    }
+    GlobalGroup Group;
+    Group.Section = std::move(Section);
+    Group.Initialized = Initialized;
+    Group.Permission = Permission;
+    Group.ReserveOnly = ReserveOnly;
+    Group.Globals.push_back(GV);
+    Groups.push_back(std::move(Group));
+  };
+
+  std::vector<GlobalGroup> RoGroups;
+  std::vector<GlobalGroup> RwGroups;
+  std::vector<GlobalGroup> BssGroups;
   for (const GlobalVariable &GV : M.globals()) {
     if (GV.isDeclaration())
       continue;
@@ -442,20 +472,23 @@ bool WindEmitPass::doFinalization(Module &M) {
       continue;
     const Constant *Init = GV.getInitializer();
     if (GV.isConstant())
-      RoGlobals.push_back(&GV);
+      addGlobal(RoGroups, &GV, true, "r", false);
     else if (Init && (isa<ConstantAggregateZero>(Init) || isa<UndefValue>(Init)))
-      BssGlobals.push_back(&GV);
+      addGlobal(BssGroups, &GV, false, "rw", true);
     else
-      RwGlobals.push_back(&GV);
+      addGlobal(RwGroups, &GV, true, "rw", false);
   }
 
-  auto emitGroup = [&](const std::vector<const GlobalVariable *> &Globals,
-                       const char *Directive, bool ReserveOnly) {
-    if (Globals.empty())
+  auto emitGroup = [&](const GlobalGroup &Group) {
+    if (Group.Globals.empty())
       return;
-    Out << "\n" << Directive << "\n";
+    Out << "\n@[data(init=" << (Group.Initialized ? "true" : "false")
+        << ", permission=\"" << Group.Permission << "\"";
+    if (!Group.Section.empty())
+      Out << ", name=\"" << Group.Section << "\"";
+    Out << ")]\n";
     uint64_t Offset = 0;
-    for (const GlobalVariable *GV : Globals) {
+    for (const GlobalVariable *GV : Group.Globals) {
       uint64_t Align = std::min<uint64_t>(
           8, DL.getPreferredAlign(GV).value());
       if (Align > 1) {
@@ -476,7 +509,7 @@ bool WindEmitPass::doFinalization(Module &M) {
         }
       }
       uint64_t Size = DL.getTypeAllocSize(GV->getValueType());
-      if (ReserveOnly) {
+      if (Group.ReserveOnly) {
         emitZeroBytes(Out, Size);
       } else {
         emitConstantData(Out, GV->getInitializer(), DL);
@@ -485,9 +518,12 @@ bool WindEmitPass::doFinalization(Module &M) {
     }
   };
 
-  emitGroup(RoGlobals, "@[data(init=true, permission=\"r\")]", false);
-  emitGroup(RwGlobals, "@[data(init=true, permission=\"rw\")]", false);
-  emitGroup(BssGlobals, "@[data(init=false, permission=\"rw\")]", true);
+  for (const GlobalGroup &Group : RoGroups)
+    emitGroup(Group);
+  for (const GlobalGroup &Group : RwGroups)
+    emitGroup(Group);
+  for (const GlobalGroup &Group : BssGroups)
+    emitGroup(Group);
   return false;
 }
 
