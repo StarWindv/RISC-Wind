@@ -4,3 +4,6 @@
 [submodule ".repos/QBE/CProc"]
 	path = .repos/QBE/CProc
 	url = https://github.com/starwindv/cproc-wind
+[submodule ".repos/M2-Planet"]
+	path = .repos/M2-Planet
+	url = https://github.com/StarWindv/M2-Planet-Wind
