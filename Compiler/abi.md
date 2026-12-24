@@ -1,8 +1,9 @@
 # RISC-Wind C ABI 与编译模型
 
 本文档定义在 RISC-Wind 上编译 C 程序时使用的数据模型、寄存器约定、调用约定和运行时约定. 
-它适用于 `Compiler/llvm/` 下的 LLVM 18 后端 `windllc-llvm`; 旧的栈机式后端 `windllc` 对外遵循
-同一套寄存器和调用约定, 但内部帧布局不同, 两者生成的目标不要混合使用. 
+它适用于 `Compiler/llvm/` 下的 LLVM 18 后端 `windllc-llvm`、`.repos/QBE/QBE/wind/` 下的
+QBE Wind 后端 (由 `.repos/QBE/CProc` 的 `-t wind` 目标驱动), 以及旧的栈机式后端 `windllc`;
+这些后端对外遵循同一套寄存器和调用约定, 但内部帧布局不同, 生成的目标不要混合使用. 
 
 C ABI 只约定编译器生成代码与手写汇编之间的接口, 不定义操作系统或 syscall 编号. 
 
@@ -149,6 +150,10 @@ RWINDIMG (.img)          <- 或 windasm -c 生成 RWINDOBJ 后由 windld 链接
 
 - LLVM IR 优化 (`-O2`、`-O3`、`opt -O2`) 发生在 `clang`/`opt` 阶段; `windllc-llvm` 负责目标相关
   指令选择、寄存器分配和 WindAssembly 文本发射. 
+- QBE Wind 后端采用软浮点/GPR 模型: `float`/`double` 也保存在通用寄存器与 64-bit 栈槽中,
+  浮点运算调用 picolibc 的 `__adddf3` 等软浮点辅助函数; 聚合参数按指针传递并使用隐藏返回指针
+  (`NR1`), 变参全部通过栈传递, 与本文档的 C ABI 及 picolibc 一致. QBE 目标 `wind` 可直接由
+  CProc (`-t wind`) 生成 QBE IR 后编译, 也可在 wdos 内使用 guest `/cproc.img` 与 `/qbe.img` 完成. 
 - `windllc-llvm` 生成的是 WindAssembly 文本, 不是 ELF; 需要再经 `windasm` 汇编为 `RWINDIMG`. 
 - 全局变量和字符串常量由后端输出到 `@[code]`/`@[data]` 段; 全局地址通过 `ADDR` 伪指令和 64-bit 绝对地址重定位解析
    (高低 32 位分别重定位, 支持完整 64-bit 镜像地址空间) . 

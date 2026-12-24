@@ -1,3 +1,12 @@
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wbuiltin-macro-redefined"
+#endif
+#define __has_attribute(x) 0
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
+
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -5,6 +14,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdio-posix.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -347,57 +357,172 @@ int fstat(int fd, struct stat *status) {
     return -1;
 }
 
+static void wdos_stdio_flush_all(void);
+
 void _exit(int status) {
+    wdos_stdio_flush_all();
     raw_syscall(WDOS_SYSCALL_EXIT, (long)status, 0, 0, 0, 0);
     for (;;) {
     }
 }
 
-static int stdout_put(char character, FILE *stream) {
-    (void)stream;
-    char byte = character;
-    raw_syscall(WDOS_SYSCALL_WRITE, 1, (long)(uintptr_t)&byte, 1, 0, 0);
-    return (unsigned char)character;
+static char wdos_stdout_buffer[BUFSIZ];
+static char wdos_stderr_buffer[1];
+static char wdos_stdin_buffer[BUFSIZ];
+
+/* The Wind LLVM backend cannot emit integer-to-pointer relocations in
+ * global data, so the fd slots are patched at program startup. */
+static struct __file_bufio wdos_stdout_stream =
+    FDEV_SETUP_POSIX(0, wdos_stdout_buffer, BUFSIZ, __SWR, __BLBF);
+static struct __file_bufio wdos_stderr_stream =
+    FDEV_SETUP_POSIX(0, wdos_stderr_buffer, 1, __SWR, __BLBF);
+static struct __file_bufio wdos_stdin_stream =
+    FDEV_SETUP_POSIX(0, wdos_stdin_buffer, BUFSIZ, __SRD, 0);
+
+FILE *const stdin = &wdos_stdin_stream.xfile.cfile.file;
+FILE *const stdout = &wdos_stdout_stream.xfile.cfile.file;
+FILE *const stderr = &wdos_stderr_stream.xfile.cfile.file;
+
+/* picolibc is configured without its global stream registry, so exit-time
+ * flushing of streams created by fopen/fdopen is handled here. Stream
+ * functions are built without compiler nonnull attributes so that
+ * fflush(NULL) remains well-defined and flushes every open stream. */
+
+#define WDOS_MAX_STREAMS 32
+static FILE *wdos_streams[WDOS_MAX_STREAMS];
+
+static void wdos_stream_track(FILE *stream) {
+    size_t i;
+    for (i = 0; i < WDOS_MAX_STREAMS; ++i) {
+        if (wdos_streams[i] == NULL) {
+            wdos_streams[i] = stream;
+            return;
+        }
+    }
 }
 
-static int stderr_put(char character, FILE *stream) {
-    (void)stream;
-    char byte = character;
-    raw_syscall(WDOS_SYSCALL_WRITE, 2, (long)(uintptr_t)&byte, 1, 0, 0);
-    return (unsigned char)character;
+static void wdos_stream_untrack(FILE *stream) {
+    size_t i;
+    for (i = 0; i < WDOS_MAX_STREAMS; ++i) {
+        if (wdos_streams[i] == stream) {
+            wdos_streams[i] = NULL;
+            return;
+        }
+    }
 }
 
-static unsigned char stdin_buffer[256];
-static size_t stdin_offset = 0;
-static size_t stdin_length = 0;
-
-static int stdin_get(FILE *stream) {
-    (void)stream;
-    if (stdin_offset >= stdin_length) {
-        long count = raw_syscall(
-            WDOS_SYSCALL_READ,
-            0,
-            (long)(uintptr_t)stdin_buffer,
-            (long)sizeof(stdin_buffer),
-            0,
-            0
-        );
-        if (count <= 0) {
+static int wdos_flush_stream(FILE *stream) {
+    if (stream->flush != NULL) {
+        if (stream->flush(stream) < 0) {
+            stream->flags |= __SERR;
             return EOF;
         }
-        stdin_offset = 0;
-        stdin_length = (size_t)count;
+        return 0;
     }
-    return (int)stdin_buffer[stdin_offset++];
+    stream->unget = 0;
+    return 0;
 }
 
-static FILE wdos_stdout_stream = FDEV_SETUP_STREAM(stdout_put, NULL, NULL, _FDEV_SETUP_WRITE);
-static FILE wdos_stderr_stream = FDEV_SETUP_STREAM(stderr_put, NULL, NULL, _FDEV_SETUP_WRITE);
-static FILE wdos_stdin_stream = FDEV_SETUP_STREAM(NULL, stdin_get, NULL, _FDEV_SETUP_READ);
+static void wdos_stdio_flush_all(void) {
+    size_t i;
 
-FILE *const stdin = &wdos_stdin_stream;
-FILE *const stdout = &wdos_stdout_stream;
-FILE *const stderr = &wdos_stderr_stream;
+    (void)wdos_flush_stream(stdout);
+    (void)wdos_flush_stream(stderr);
+    for (i = 0; i < WDOS_MAX_STREAMS; ++i) {
+        if (wdos_streams[i] != NULL) {
+            (void)wdos_flush_stream(wdos_streams[i]);
+        }
+    }
+}
+
+extern int __stdio_flags(const char *mode, int *optr);
+
+FILE *fdopen(int fd, const char *mode) {
+    struct __file_bufio *stream;
+    int stdio_flags;
+    int open_flags;
+    char *buffer;
+
+    stdio_flags = __stdio_flags(mode, &open_flags);
+    if (stdio_flags == 0) {
+        return NULL;
+    }
+    stream = calloc(1, sizeof(*stream) + BUFSIZ);
+    if (stream == NULL) {
+        return NULL;
+    }
+    buffer = (char *)(stream + 1);
+    *stream = (struct __file_bufio)FDEV_SETUP_POSIX(
+        fd, buffer, BUFSIZ, stdio_flags, __BFALL
+    );
+    if ((open_flags & O_APPEND) != 0) {
+        (void)fseeko(&stream->xfile.cfile.file, 0, SEEK_END);
+    }
+    wdos_stream_track(&stream->xfile.cfile.file);
+    return &stream->xfile.cfile.file;
+}
+
+FILE *fopen(const char *pathname, const char *mode) {
+    FILE *stream;
+    int stdio_flags;
+    int open_flags;
+    int fd;
+
+    stdio_flags = __stdio_flags(mode, &open_flags);
+    if (stdio_flags == 0) {
+        return NULL;
+    }
+    fd = open(pathname, open_flags, 0666);
+    if (fd < 0) {
+        return NULL;
+    }
+    stream = fdopen(fd, mode);
+    if (stream == NULL) {
+        close(fd);
+    }
+    return stream;
+}
+
+int fclose(FILE *stream) {
+    struct __file_close *file;
+    int result = 0;
+
+    if (stream == NULL) {
+        errno = EINVAL;
+        return EOF;
+    }
+    wdos_stream_untrack(stream);
+    file = (struct __file_close *)stream;
+    if ((stream->flags & __SCLOSE) != 0 && file->close != NULL) {
+        int close_result = file->close(stream);
+        if (close_result != 0) {
+            result = close_result;
+        }
+    }
+    return result;
+}
+
+int fflush(FILE *stream) {
+    int result = 0;
+
+    if (stream == NULL) {
+        size_t i;
+        if (wdos_flush_stream(stdout) != 0) {
+            result = EOF;
+        }
+        if (wdos_flush_stream(stderr) != 0) {
+            result = EOF;
+        }
+        for (i = 0; i < WDOS_MAX_STREAMS; ++i) {
+            if (wdos_streams[i] != NULL && wdos_flush_stream(wdos_streams[i]) != 0) {
+                result = EOF;
+            }
+        }
+        return result;
+    }
+    return wdos_flush_stream(stream);
+}
+
 
 extern char __bss_start[];
 extern char __bss_end[];
@@ -408,6 +533,9 @@ void wdos_program_start(int argc, char **argv) {
     for (char *cursor = __bss_start; cursor < __bss_end; cursor++) {
         *cursor = 0;
     }
+    wdos_stdin_stream.ptr = (void *)(intptr_t)0;
+    wdos_stdout_stream.ptr = (void *)(intptr_t)1;
+    wdos_stderr_stream.ptr = (void *)(intptr_t)2;
     __libc_init_array();
     exit(main(argc, argv));
     for (;;) {

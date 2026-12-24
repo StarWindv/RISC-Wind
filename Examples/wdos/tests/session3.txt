@@ -4,5 +4,10 @@ run /m2.img -A wind -f /examples/tiny.c -o /m2_tiny.s
 run /windasm.img -c /m2_tiny.s -o /m2_tiny.rwo
 run /windld.img -T /app.ld -o /m2_tiny.img -e _start /m2_tiny.rwo /m2_crt0.rwo
 run /m2_tiny.img a b c
+run /cproc.img -o /hello_cproc.qbe /examples/hello.c
+run /qbe.img -t wind -o /hello_cproc.s /hello_cproc.qbe
+run /windasm.img -c /hello_cproc.s -o /hello_cproc.rwo
+run /windld.img -T /picolibc/wdos_picolibc.ld -o /hello_cproc.img -e _start /hello_cproc.rwo /picolibc/wdos_picolibc.rwo /picolibc/wdos_multi3.rwo /picolibc/wdos_start.rwo /picolibc/libc.a /picolibc/libos-fallback.a
+run /hello_cproc.img alpha beta
 cat /examples/tiny.c
 exit

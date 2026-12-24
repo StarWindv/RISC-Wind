@@ -56,7 +56,7 @@ SECTIONS {
     _end = ADDR(.bss) + SIZEOF(.bss);
     end = ADDR(.bss) + SIZEOF(.bss);
     __heap_start = ADDR(.bss) + SIZEOF(.bss);
-    __heap_end = 0xF00000;
-    __heap_size = 0xF00000 - ADDR(.bss) - SIZEOF(.bss);
-    __stack_top = 0x1000000;
+    __heap_end = 0x3F00000;
+    __heap_size = 0x3F00000 - ADDR(.bss) - SIZEOF(.bss);
+    __stack_top = 0x4000000;
 }

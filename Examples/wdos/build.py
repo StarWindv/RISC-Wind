@@ -14,12 +14,14 @@ When .repos/M2-Planet and .repos/picolibc are present, the guest toolchain is
 built and staged into the ext2 volume as well:
 
     /m2.img, /windasm.img, /windld.img   guest compiler/assembler/linker
+    /cproc.img, /qbe.img                guest CProc compiler and QBE code generator
     /m2.ld, /app.ld                     linker scripts
     /libc-core.rwo                      M2-Planet runtime (M2libc)
     /m2_crt0.rwo, /m2_crt0.asm          minimal M2 startup without M2libc
     /m2libc/                            M2libc headers and sources
-    /picolibc/                          Wind ABI libc.a, fallback runtime and
-                                        the wdos picolibc startup layer
+    /picolibc/                          Wind ABI libc.a, fallback runtime,
+                                        wdos picolibc startup layer and headers
+    /cproc/include/                     compiler-provided C headers for CProc
     /examples/hello.c, /examples/tiny.c sample programs for the in-DOS loop
 """
 from __future__ import annotations
@@ -52,6 +54,9 @@ if not M2_DIR.exists():
 M2LIBC_DIR = M2_DIR / "M2libc"
 PICOLIBC_DIR = ROOT / ".repos" / "picolibc"
 DEFAULT_PICOLIBC_BUILD = ROOT / ".temp" / "picolibc-wind-build"
+CPROC_INCLUDE_DIR = WDOS_DIR / "include" / "cproc"
+QBE_DIR = ROOT / ".repos" / "QBE" / "QBE"
+CPROC_DIR = ROOT / ".repos" / "QBE" / "CProc"
 
 KERNEL_STACK_TOP = 0x500000
 MEMORY_SIZE = 0x4000000
@@ -122,6 +127,71 @@ PICOLIBC_MESON_OPTIONS = [
     "-Dio-c99-formats=true",
     "-Dio-float-exact=true",
     "-Dpicolibc-export=false",
+]
+
+QBE_SOURCES = [
+    "main.c",
+    "util.c",
+    "parse.c",
+    "abi.c",
+    "cfg.c",
+    "mem.c",
+    "ssa.c",
+    "alias.c",
+    "load.c",
+    "copy.c",
+    "fold.c",
+    "gvn.c",
+    "gcm.c",
+    "simpl.c",
+    "ifopt.c",
+    "live.c",
+    "spill.c",
+    "rega.c",
+    "emit.c",
+    "amd64/targ.c",
+    "amd64/sysv.c",
+    "amd64/isel.c",
+    "amd64/emit.c",
+    "amd64/winabi.c",
+    "arm64/targ.c",
+    "arm64/abi.c",
+    "arm64/isel.c",
+    "arm64/emit.c",
+    "rv64/targ.c",
+    "rv64/abi.c",
+    "rv64/isel.c",
+    "rv64/emit.c",
+    "wind/targ.c",
+    "wind/abi.c",
+    "wind/isel.c",
+    "wind/emit.c",
+    "wind/emitdat.c",
+    "wind/emitfin.c",
+]
+
+CPROC_SOURCES = [
+    "attr.c",
+    "decl.c",
+    "eval.c",
+    "expr.c",
+    "init.c",
+    "main.c",
+    "map.c",
+    "pp.c",
+    "ppdef.c",
+    "ppdir.c",
+    "ppexpr.c",
+    "scan.c",
+    "scope.c",
+    "stmt.c",
+    "targ.c",
+    "token.c",
+    "tree.c",
+    "type.c",
+    "utf.c",
+    "util.c",
+    "qbe.c",
 ]
 
 
@@ -222,7 +292,12 @@ class Builder:
         run(llc_command)
         run([self.windasm, "-c", str(asm_path), "-o", str(output)])
 
-    def compile_wind_c(self, source: Path, output: Path) -> None:
+    def compile_wind_c(
+        self,
+        source: Path,
+        output: Path,
+        extra_flags: list[str] | None = None,
+    ) -> None:
         self.ensure_picolibc_build()
         stem = output.stem
         ll_path = self.toolchain_dir / f"{stem}.ll"
@@ -248,9 +323,10 @@ class Builder:
             "-I", str(WDOS_DIR / "include"),
             "-I", str(self.picolibc_build),
             "-I", str(PICOLIBC_DIR / "libc" / "include"),
-            str(source),
-            "-o", str(ll_path),
         ])
+        if extra_flags:
+            command.extend(extra_flags)
+        command.extend([str(source), "-o", str(ll_path)])
         run(command)
         run([self.windllc, str(ll_path), "-o", str(asm_path)])
         run([self.windasm, "-c", str(asm_path), "-o", str(output)])
@@ -464,7 +540,10 @@ class Builder:
             return self._picolibc_platform_objects
         self.ensure_picolibc_build()
         objects: list[Path] = []
-        for source in [LIBC_DIR / "wdos_picolibc.c", LIBC_DIR / "wdos_multi3.c"]:
+        for source in [
+            LIBC_DIR / "wdos_picolibc.c",
+            LIBC_DIR / "wdos_multi3.c",
+        ]:
             output = self.toolchain_dir / f"{source.stem}.rwo"
             self.compile_wind_c(source, output)
             objects.append(output)
@@ -559,6 +638,40 @@ class Builder:
         self.link_picolibc_image(image, objects)
         return image
 
+    def build_guest_qbe(self) -> Path:
+        if not QBE_DIR.exists():
+            raise SystemExit("wdos build: .repos/QBE/QBE is missing; QBE cannot be built")
+        objects: list[Path] = []
+        for source in QBE_SOURCES:
+            stem = source[:-2].replace("/", "_")
+            output = self.toolchain_dir / f"qbe_{stem}.rwo"
+            self.compile_wind_c(
+                QBE_DIR / source,
+                output,
+                extra_flags=["-DDeftgt=T_wind", "-I", str(QBE_DIR)],
+            )
+            objects.append(output)
+        image = self.out_dir / "qbe.img"
+        self.link_picolibc_image(image, objects)
+        return image
+
+    def build_guest_cproc(self) -> Path:
+        if not CPROC_DIR.exists():
+            raise SystemExit("wdos build: .repos/QBE/CProc is missing; CProc cannot be built")
+        objects: list[Path] = []
+        for source in CPROC_SOURCES:
+            stem = Path(source).stem
+            output = self.toolchain_dir / f"cproc_{stem}.rwo"
+            self.compile_wind_c(
+                CPROC_DIR / source,
+                output,
+                extra_flags=["-DCPROC_DEFAULT_TARGET=\"wind\"", "-I", str(CPROC_DIR)],
+            )
+            objects.append(output)
+        image = self.out_dir / "cproc.img"
+        self.link_picolibc_image(image, objects)
+        return image
+
     def build_pico_hello(self) -> Path:
         source = EXAMPLES_DIR / "hello.c"
         if not source.exists():
@@ -584,6 +697,8 @@ class Builder:
         windasm_image: Path,
         windld_image: Path,
         pico_hello_image: Path,
+        qbe_image: Path | None = None,
+        cproc_image: Path | None = None,
     ) -> list[tuple[Path, str]]:
         files: list[tuple[Path, str]] = [
             (m2_image, "/m2.img"),
@@ -605,6 +720,19 @@ class Builder:
             files.append(self.stage_text(source, "/m2libc/" + relative.as_posix()))
         for source in sorted(EXAMPLES_DIR.glob("*.c")):
             files.append(self.stage_text(source, "/examples/" + source.name))
+        if qbe_image is not None:
+            files.append((qbe_image, "/qbe.img"))
+        if cproc_image is not None:
+            files.append((cproc_image, "/cproc.img"))
+        for source in sorted((PICOLIBC_DIR / "libc" / "include").rglob("*.h")):
+            if source.is_file():
+                relative = source.relative_to(PICOLIBC_DIR / "libc" / "include")
+                files.append(self.stage_text(source, "/picolibc/include/" + relative.as_posix()))
+        files.append(self.stage_text(self.picolibc_build / "picolibc.h", "/picolibc/include/picolibc.h"))
+        if CPROC_INCLUDE_DIR.exists():
+            for source in sorted(CPROC_INCLUDE_DIR.glob("*")):
+                if source.is_file():
+                    files.append(self.stage_text(source, "/cproc/include/" + source.name))
         build = self.picolibc_build
         platform = self.build_picolibc_platform()
         files.extend([
@@ -686,6 +814,8 @@ def main() -> int:
             windasm_image = builder.build_guest_tool("windasm", WINDSM_SOURCES, "windasm")
             windld_image = builder.build_guest_tool("windld", WINDLD_SOURCES, "windld")
             pico_hello_image = builder.build_pico_hello()
+            qbe_image = builder.build_guest_qbe() if QBE_DIR.exists() else None
+            cproc_image = builder.build_guest_cproc() if CPROC_DIR.exists() else None
             extra_files = builder.collect_toolchain_files(
                 m2_image,
                 libc_core,
@@ -693,6 +823,8 @@ def main() -> int:
                 windasm_image,
                 windld_image,
                 pico_hello_image,
+                qbe_image,
+                cproc_image,
             )
         else:
             print("skipping guest toolchain: .repos/M2-Planet or .repos/picolibc not found")

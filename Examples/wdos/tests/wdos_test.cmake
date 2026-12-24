@@ -81,11 +81,12 @@ require_text("${SESSION1_OUTPUT}" "fsck: 0 error(s), 0 repaired" "session1 fsck"
 require_text("${SESSION1_OUTPUT}" "memory  67108864 bytes" "session1 df memory")
 
 if(EXISTS "${WORKDIR}/m2.img")
-    run_wdos_session("${SOURCEDIR}/Examples/wdos/tests/session3.txt" 3000000000 SESSION3_OUTPUT)
+    run_wdos_session("${SOURCEDIR}/Examples/wdos/tests/session3.txt" 30000000000 SESSION3_OUTPUT)
 
     require_text("${SESSION3_OUTPUT}" "hello from C: argc=3 arg0=/pico_hello.img" "session3 picolibc program")
     require_text("${SESSION3_OUTPUT}" "M2-Planet v" "session3 m2 version")
     require_text("${SESSION3_OUTPUT}" "run: program exited with status 5" "session3 m2 program result")
+    require_text("${SESSION3_OUTPUT}" "hello from C: argc=3 arg0=/hello_cproc.img" "session3 cproc/qbe pipeline")
     require_text("${SESSION3_OUTPUT}" "int main(int argc, char** argv)" "session3 staged source")
 endif()
 

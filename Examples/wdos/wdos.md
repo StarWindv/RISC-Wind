@@ -20,8 +20,9 @@
 | `Examples/wdos/runtime/app_crt0.asm`        | 普通 C 程序启动桩 (`_start`)                                |
 | `Examples/wdos/runtime/m2_crt0.asm`         | 不依赖 M2libc 的 M2 程序最小启动桩                          |
 | `Examples/wdos/runtime/program_syscall.asm` | 普通 C 程序的 `wdos_syscall` 包装                           |
-| `Examples/wdos/libc/`                       | picolibc 的 wdos 平台层与启动/链接脚本                      |
+| `Examples/wdos/libc/`                       | picolibc 的 wdos 平台层、启动与链接脚本                     |
 | `Examples/wdos/include/wdos_abi.h`          | 程序侧 syscall ABI 常量与约定                               |
+| `Examples/wdos/include/cproc/`              | CProc 内置标准头 (`stdarg.h`/`stddef.h`/`float.h` 等)       |
 | `Examples/wdos/examples/`                   | 镜像内示例源码 (`hello.c`, `tiny.c`)                        |
 | `Examples/wdos/programs/`                   | 示例程序 (`hello.c`, `status.c`, `fault.c`)                 |
 | `Examples/wdos/tools/`                      | 宿主工具 `wdos_mkimage`, `wdos_put` 与 `wdos_get` 的 C 源码 |
@@ -32,11 +33,12 @@ wdos 使用两个独立提取的驱动库:
 - `Firmware/FileSystem/`: ext2 文件系统驱动, 见 [`ext2.md`](../../Firmware/FileSystem/ext2.md);
 - `Firmware/Disk/wind_disk.asm`: `TRAP DISK` 的阻塞式 C ABI 封装, 见 [`wind_disk.md`](../../Firmware/Disk/wind_disk.md).
 
-`build.py` 在 `.repos/M2-Planet` 与 `.repos/picolibc` 存在时还会构建 guest 工具链并打包进镜像:
-`/m2.img` (M2-Planet)、`/windasm.img`、`/windld.img`、`/m2_crt0.rwo`、`/libc-core.rwo`、
-`/m2.ld`、`/app.ld`、`/m2libc/` (已统一为 LF 换行)、`/examples/` 以及 `/picolibc/`
-(`libc.a`、`libos-fallback.a`、wdos 平台对象 `wdos_picolibc.rwo`/`wdos_multi3.rwo`/`wdos_start.rwo`
-和 `wdos_picolibc.ld`).
+`build.py` 在 `.repos/M2-Planet`、`.repos/picolibc` 与 `.repos/QBE` 存在时还会构建 guest 工具链并打包进镜像:
+`/m2.img` (M2-Planet)、`/cproc.img` (CProc 前端)、`/qbe.img` (QBE 代码生成器)、
+`/windasm.img`、`/windld.img`、`/m2_crt0.rwo`、`/libc-core.rwo`、`/m2.ld`、`/app.ld`、
+`/m2libc/` (已统一为 LF 换行)、`/examples/`、`/picolibc/` (`libc.a`、`libos-fallback.a`、
+wdos 平台对象 `wdos_picolibc.rwo`/`wdos_multi3.rwo`/`wdos_start.rwo`、
+`wdos_picolibc.ld` 以及 `/picolibc/include/` 头文件) 与 `/cproc/include/` 编译器内置头.
 
 ## 2. 磁盘布局与启动流程
 
@@ -206,13 +208,36 @@ wdos:/> run /hello.img x y
 - 镜像中 `/m2libc/` 的文本文件已统一为 LF 换行, M2-Planet 源码也兼容 CRLF;
 - 源码可放在 `/examples/` 或通过 `write` 命令创建, 编译产物直接写入当前 ext2 卷.
 
+### 在 wdos 内编译 picolibc 程序 (CProc + QBE)
+
+镜像内也自带 `/cproc.img` (CProc, 使用其内置预处理器) 与 `/qbe.img` (QBE Wind 后端).
+guest CProc 默认目标为 `wind`, 内置 `#include`、条件编译、宏粘贴等预处理器功能,
+默认头文件搜索路径为 `/picolibc/include` 与 `/cproc/include`, 也支持 `-I`、`-D`、`-U`.
+以 `Examples/wdos/examples/hello.c` 为例, 可在 wdos 内完成完整流程:
+
+```text
+wdos:/> run /cproc.img -o /hello.qbe /examples/hello.c
+wdos:/> run /qbe.img -t wind -o /hello.s /hello.qbe
+wdos:/> run /windasm.img -c /hello.s -o /hello.rwo
+wdos:/> run /windld.img -T /picolibc/wdos_picolibc.ld -o /hello.img -e _start /hello.rwo /picolibc/wdos_picolibc.rwo /picolibc/wdos_multi3.rwo /picolibc/wdos_start.rwo /picolibc/libc.a /picolibc/libos-fallback.a
+wdos:/> run /hello.img x y
+```
+
+注意:
+
+- `/cproc.img` 是独立的 `cproc-qbe` 前端, 只负责预处理并输出 QBE IR; 汇编与链接分别由
+  `/windasm.img` 与 `/windld.img` 完成;
+- 需要额外头文件目录时可在 `cproc.img` 命令行加 `-I <dir>`;
+- 该流程生成与宿主 Wind C 工具链相同 ABI 的 picolibc 程序, 可与 `/pico_hello.img` 等镜像互操作.
+
 ### picolibc (Wind C ABI) 程序
 
 `/pico_hello.img` 是链接 picolibc 的 Wind C ABI 示例 (由 `build.py` 在宿主上编译,
 源码为 `Examples/wdos/examples/hello.c`). 镜像的 `/picolibc/` 中打包了完整 `libc.a`、
-`libos-fallback.a`、wdos 平台对象 (`wdos_picolibc.rwo` 提供 syscall/stdio 流与 `brk`,
-`wdos_multi3.rwo` 提供 Wind 后端缺少的 `__multi3`, `wdos_start.rwo` 提供 `_start`) 和
-链接脚本 `wdos_picolibc.ld`. 宿主上为 wdos 构建 picolibc 程序的流程为:
+`libos-fallback.a`、wdos 平台对象 (`wdos_picolibc.rwo` 提供 syscall、stdio 流、fopen/fdopen/fclose/fflush
+与退出时全流刷新及 `brk`, `wdos_multi3.rwo` 提供 Wind 后端缺少的 `__multi3`,
+`wdos_start.rwo` 提供 `_start`)、
+链接脚本 `wdos_picolibc.ld` 与头文件 `/picolibc/include/`. 宿主上为 wdos 构建 picolibc 程序的流程为:
 clang 生成 LLVM IR → `windllc-llvm` 生成 WindAssembly → `windasm` 汇编为 `.rwo` →
 `windld -T wdos_picolibc.ld` 链接上述对象与归档.
 
@@ -222,11 +247,14 @@ picolibc 程序的 `main(argc, argv)` 由 `wdos_start.asm` 经 `wdos_program_sta
 `memory_size - 0x100000`), 以及 `isatty`、`tcgetattr`/`tcsetattr`、
 `ioctl(TIOCGWINSZ)`、`ftruncate`、`gettimeofday` 等终端与文件接口; 因此
 Kilo 等需要原始模式与窗口大小的终端程序可以直接在宿主上编译后运行.
+`wdos_picolibc.c` 跟踪通过 `fopen`/`fdopen` 打开的缓冲流, 在 `exit`/`_exit` 与 `fflush(NULL)`
+时刷新所有流 (含 stdout/stderr), 解决 picolibc 未启用全局流注册表时的输出截断问题;
 当前 picolibc 平台层未实现 `fstat` (返回 `EBADF`) 与目录/进程相关接口.
 
 M2 编译器与 Wind C ABI 的调用约定不同 (M2 用栈传参、`FPR` 作帧指针, Wind C ABI 用
 `NR1..NR6` 寄存器传参), 两者的目标文件不能直接相互链接; 在 wdos 内用 `/m2.img` 编译时请使用
-M2libc, 需要 picolibc 时在宿主上用 Wind C 工具链构建.
+M2libc. 需要 picolibc 时可以使用 `/cproc.img` + `/qbe.img` 的完整流程 (见上节), 或在宿主上
+用 Wind C 工具链构建.
 
 ## 5. 构建、打包与运行
 
@@ -240,7 +268,9 @@ guest 工具链还需要:
   `M2-Planet`, 再用它生成 guest `/m2.img`; 也可用 `WDOS_HOST_M2` 直接指定宿主 M2-Planet;
 - `.repos/picolibc`: 若 `.temp/picolibc-wind-build/libc.a` 不存在, `build.py` 会调用
   Meson (`WIND_MESON` 或 `.temp/meson-venv`) 按 `cross-wind.txt` 配置重新编译; 可用
-  `WIND_PICOLIBC_BUILD` 指定构建目录.
+  `WIND_PICOLIBC_BUILD` 指定构建目录;
+- `.repos/QBE`: `build.py` 会用 `clang` + `windllc-llvm` + `windasm` 交叉编译
+  `.repos/QBE/QBE` 与 `.repos/QBE/CProc`, 生成 guest `/qbe.img` 与 `/cproc.img`.
 
 `build.py` 会自动查找上述工具, 也可用环境变量覆盖:
 `WIND_CLANG`, `WIND_LLVM_WINDLLC`, `WIND_WINDASM`, `WIND_WINDLD`, `WDOS_MKIMAGE`,
@@ -258,7 +288,7 @@ build/emulator.exe .temp/wdos/run/config.bin --disk .temp/wdos/run/ssd.img
   `bootloader.img`、`keyboard_firmware.img` 与 `run/{config.bin,ssd.img}`;
 - `--volume-blocks N`: ext2 卷大小 (4096 字节块数, 默认 8192 即 32 MiB);
 - `--memory-size N`: guest 内存大小 (字节, 支持 `0x` 前缀, 默认 `0x4000000` 即 64 MiB);
-- `--skip-toolchain`: 跳过 M2-Planet/picolibc guest 工具链构建与打包;
+- `--skip-toolchain`: 跳过 M2-Planet/picolibc/CProc/QBE guest 工具链构建与打包;
 - `--run`: 构建完成后直接启动模拟器.
 
 ### 宿主工具
@@ -295,7 +325,8 @@ build/wdos_get.exe .temp/out/ssd.img /work/note.txt .temp/note.txt
    `format` 与 `fsck`;
 4. 若镜像包含 guest 工具链, 再以 `session3.txt` 运行一次模拟器, 验证 wdos 内的
    `/pico_hello.img` (picolibc)、`/m2.img` 版本、M2 编译 `examples/tiny.c` → `windasm` →
-   `windld` → 运行并检查退出码, 以及镜像中示例源码内容.
+   `windld` → 运行并检查退出码, 以及 `cproc.img` → `qbe.img` → `windasm` → `windld` →
+   运行 `/examples/hello.c` 的完整 picolibc 编译流程和镜像中示例源码内容.
 
 ```powershell
 ctest --test-dir build -R wdos_test --output-on-failure
@@ -312,7 +343,7 @@ ctest --test-dir build -R wdos_test --output-on-failure
   全部调用者保存状态 (由 `app_crt0.asm` / `wdos_start.asm` 约定只依赖 C ABI);
 - 每个程序最多同时打开 16 个文件; 交互式 stdin 按行读取, 单行长度受内核输入缓冲限制;
 - M2-Planet 与 Wind C ABI 的调用约定不同, M2 生成的目标文件不能直接链接 picolibc;
-  wdos 内编译请使用 M2libc, picolibc 程序在宿主上构建;
+  wdos 内用 `/m2.img` 编译请使用 M2libc, 使用 picolibc 时请通过 `/cproc.img` + `/qbe.img` 流程或在宿主上构建;
 - picolibc 的 `fstat` 返回 `EBADF`; 仅提供 `open`/`read`/`write`/`close`/`lseek`/`unlink`/
   `brk`/`ftruncate`/`ioctl` (终端 `termios` 与 `TIOCGWINSZ`) 及 stdio/heap 支持;
 - `fsck` 的检查位图默认支持最大 4 GiB 卷 (`EXT2_CHECK_MAX_BLOCKS = 1 MiB` 块);

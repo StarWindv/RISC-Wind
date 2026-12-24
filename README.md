@@ -60,8 +60,8 @@ ISA、指令编码与系统机制的精确定义见 [`arch-guide.md`](arch-guide
 - **Supervisor / User 两级特权**: 支持 CSR、异常向量表、`ERET`、定时器/磁盘/软件/键盘中断. 
 - **MMIO 外设**: 终端、时钟、MMU 配置设备、中断控制器、带可替换 Wind MCU 固件的键盘控制器; MMIO 基址可由配置调整. 
 - **完整工具链**: 汇编 → 可重定位目标 → 链接 → 镜像 → BootLoader/模拟器. 
-- **文件系统与磁盘操作系统**: 独立的 ext2 驱动与交互式 `wdos` (文件/目录管理、Shell 重定向与历史, 可直接加载运行磁盘上的 `RWINDIMG` 程序; 镜像内含 M2-Planet 编译器、guest `windasm`/`windld` 与 picolibc, 支持在 DOS 内直接编译并运行 C 程序). 
-- **C 语言支持**: LLVM 18 后端将优化后的 LLVM IR 生成 WindAssembly, 支持标量整数/指针、控制流、函数调用、递归、结构体/数组和全局数据. 
+- **文件系统与磁盘操作系统**: 独立的 ext2 驱动与交互式 `wdos` (文件/目录管理、Shell 重定向与历史, 可直接加载运行磁盘上的 `RWINDIMG` 程序; 镜像内含 M2-Planet、CProc + QBE 编译器、guest `windasm`/`windld` 与 picolibc 头文件/库, 支持在 DOS 内直接编译并运行 C 程序). 
+- **C 语言支持**: LLVM 18 后端将优化后的 LLVM IR 生成 WindAssembly, 支持标量整数/指针、控制流、函数调用、递归、结构体/数组和全局数据; 另提供 CProc + QBE Wind 后端, 可直接在 wdos 内编译链接 picolibc 程序. 
 
 ## 仓库结构
 
@@ -397,6 +397,13 @@ build/windasm.exe .temp/fib30.s -o .temp/fib30.img -e _start
 
 C ABI、支持特性、运行库辅助函数和限制见 [`Compiler/abi.md`](Compiler/abi.md); 
 LLVM 后端构建与选项见 [`Compiler/llvm/README.md`](Compiler/llvm/README.md). 
+
+除 LLVM 后端外, 仓库还维护 QBE 的 Wind 后端 (位于 `.repos/QBE/QBE/wind/`) 与 CProc 的
+Wind 目标 (位于 `.repos/QBE/CProc/`, 含内置预处理器). `Examples/wdos/build.py` 会将
+CProc 前端与 QBE 交叉编译为 wdos 镜像内的 `/cproc.img` 与 `/qbe.img`, 并配合
+`/picolibc/include`、`/cproc/include`、`/windasm.img`、`/windld.img` 在 wdos 内直接完成
+C 源文件 → QBE IR → WindAssembly → `.rwo` → picolibc 可执行镜像的流程;
+详见 [`Examples/wdos/wdos.md`](Examples/wdos/wdos.md). 
 
 ### 多文件与链接
 
