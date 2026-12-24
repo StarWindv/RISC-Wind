@@ -7,3 +7,6 @@
 [submodule ".repos/M2-Planet"]
 	path = .repos/M2-Planet
 	url = https://github.com/StarWindv/M2-Planet-Wind
+[submodule ".repos/picolibc"]
+	path = .repos/picolibc
+	url = https://github.com/StarWindv/picolibc-wind
