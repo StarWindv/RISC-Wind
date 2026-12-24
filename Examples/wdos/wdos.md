@@ -9,23 +9,23 @@
 
 ## 1. 目录结构
 
-| 路径                                        | 内容                                                      |
-|---------------------------------------------|-----------------------------------------------------------|
-| `Examples/wdos/wdos.ld`                     | wdos 内核链接脚本                                         |
-| `Examples/wdos/app.ld`                      | wdos 可执行程序的链接脚本                                 |
-| `Examples/wdos/m2.ld`                       | 链接 M2libc 的 M2-Planet 程序链接脚本                     |
-| `Examples/wdos/build.py`                    | 一键构建内核、示例程序、guest 工具链与固件并打包 SSD 镜像 |
-| `Examples/wdos/kernel/`                     | 内核 C 源码 (Shell、命令、控制台、程序加载器、磁盘对接等) |
-| `Examples/wdos/runtime/wdos_runtime.asm`    | trap 向量入口、程序切换辅助、trap/CSR 包装                |
-| `Examples/wdos/runtime/app_crt0.asm`        | 普通 C 程序启动桩 (`_start`)                              |
-| `Examples/wdos/runtime/m2_crt0.asm`         | 不依赖 M2libc 的 M2 程序最小启动桩                        |
-| `Examples/wdos/runtime/program_syscall.asm` | 普通 C 程序的 `wdos_syscall` 包装                         |
-| `Examples/wdos/libc/`                       | picolibc 的 wdos 平台层与启动/链接脚本                    |
-| `Examples/wdos/include/wdos_abi.h`          | 程序侧 syscall ABI 常量与约定                             |
-| `Examples/wdos/examples/`                   | 镜像内示例源码 (`hello.c`, `tiny.c`)                      |
-| `Examples/wdos/programs/`                   | 示例程序 (`hello.c`, `status.c`, `fault.c`)               |
+| 路径                                        | 内容                                                        |
+|---------------------------------------------|-------------------------------------------------------------|
+| `Examples/wdos/wdos.ld`                     | wdos 内核链接脚本                                           |
+| `Examples/wdos/app.ld`                      | wdos 可执行程序的链接脚本                                   |
+| `Examples/wdos/m2.ld`                       | 链接 M2libc 的 M2-Planet 程序链接脚本                       |
+| `Examples/wdos/build.py`                    | 一键构建内核、示例程序、guest 工具链与固件并打包 SSD 镜像   |
+| `Examples/wdos/kernel/`                     | 内核 C 源码 (Shell、命令、控制台、程序加载器、磁盘对接等)   |
+| `Examples/wdos/runtime/wdos_runtime.asm`    | trap 向量入口、程序切换辅助、trap/CSR 包装                  |
+| `Examples/wdos/runtime/app_crt0.asm`        | 普通 C 程序启动桩 (`_start`)                                |
+| `Examples/wdos/runtime/m2_crt0.asm`         | 不依赖 M2libc 的 M2 程序最小启动桩                          |
+| `Examples/wdos/runtime/program_syscall.asm` | 普通 C 程序的 `wdos_syscall` 包装                           |
+| `Examples/wdos/libc/`                       | picolibc 的 wdos 平台层与启动/链接脚本                      |
+| `Examples/wdos/include/wdos_abi.h`          | 程序侧 syscall ABI 常量与约定                               |
+| `Examples/wdos/examples/`                   | 镜像内示例源码 (`hello.c`, `tiny.c`)                        |
+| `Examples/wdos/programs/`                   | 示例程序 (`hello.c`, `status.c`, `fault.c`)                 |
 | `Examples/wdos/tools/`                      | 宿主工具 `wdos_mkimage`, `wdos_put` 与 `wdos_get` 的 C 源码 |
-| `Examples/wdos/tests/`                      | 集成测试脚本 (`wdos_test.cmake` 与三份会话输入)           |
+| `Examples/wdos/tests/`                      | 集成测试脚本 (`wdos_test.cmake` 与三份会话输入)             |
 
 wdos 使用两个独立提取的驱动库:
 
@@ -127,18 +127,18 @@ wdos 程序是普通的 `RWINDIMG` 镜像, 与其它 Wind 程序相同, 但约�
 - trap 处理会保存/恢复除 `NR1` 外的寄存器, `LR` 和 `TPR` 在返回时保持不变,
   因此 C 代码可直接以普通函数调用形式使用;
 
-| 调用号 | 名称     | 说明                                   |
-|--------|----------|----------------------------------------|
-| 0      | `exit`   | 结束程序, 参数 0 为退出状态            |
-| 1      | `open`   | 打开/创建文件 (`WDOS_O_*` 标志)        |
-| 2      | `read`   | 读文件或 stdin (fd 0)                  |
-| 3      | `write`  | 写文件或 stdout/stderr (fd 1/2)        |
-| 4      | `close`  | 关闭文件                               |
-| 5      | `lseek`  | 设置文件偏移                           |
-| 6      | `brk`    | 查询或调整程序堆顶                     |
-| 7      | `unlink` | 删除文件                               |
+| 调用号 | 名称        | 说明                                            |
+|--------|-------------|-------------------------------------------------|
+| 0      | `exit`      | 结束程序, 参数 0 为退出状态                     |
+| 1      | `open`      | 打开/创建文件 (`WDOS_O_*` 标志)                 |
+| 2      | `read`      | 读文件或 stdin (fd 0)                           |
+| 3      | `write`     | 写文件或 stdout/stderr (fd 1/2)                 |
+| 4      | `close`     | 关闭文件                                        |
+| 5      | `lseek`     | 设置文件偏移                                    |
+| 6      | `brk`       | 查询或调整程序堆顶                              |
+| 7      | `unlink`    | 删除文件                                        |
 | 8      | `ftruncate` | 修改已打开文件的长度 (`arg0`=fd, `arg1`=新长度) |
-| 9      | `ioctl`  | 终端控制 (`arg0`=fd, `arg1`=请求, `arg2`=参数) |
+| 9      | `ioctl`     | 终端控制 (`arg0`=fd, `arg1`=请求, `arg2`=参数)  |
 
 终端 `ioctl` 请求与打包格式定义在 `include/wdos_abi.h`: `GET_TERMIOS` 返回和
 `SET_TERMIOS` 接受 `flags | (VMIN << 8) | (VTIME << 16)`, 其中 `flags` 包含
