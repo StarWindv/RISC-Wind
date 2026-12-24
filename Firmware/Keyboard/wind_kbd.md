@@ -17,11 +17,11 @@
 基址为 `mmio_base + 0x4000` (`mmio_base` 由 `config.bin` 配置并写入启动信息块 `0x18`, 默认 `0x10000000`),
 仅 Supervisor 可访问; 所有寄存器为 64-bit 对齐访问:
 
-| 偏移   | 寄存器  | 访问 | 说明                                                                 |
-|--------|---------|------|----------------------------------------------------------------------|
-| `0x00` | `DATA`  | 只读 | 弹出并返回输出 FIFO 队首字节; FIFO 为空返回 0                      |
-| `0x08` | `STATUS`| 只读 | bit0 `DATA_READY`, bit1 `OVERRUN`, bit2 `ENABLED`, bit3 `IRQ_ENABLED` |
-| `0x10` | `CONTROL`| 读写 | bit0 `ENABLE`, bit1 `IRQ_ENABLE`, bit2 `FLUSH` (写 1 清空 FIFO 与 OVERRUN, 读为 0) |
+| 偏移   | 寄存器    | 访问 | 说明                                                                               |
+|--------|-----------|------|------------------------------------------------------------------------------------|
+| `0x00` | `DATA`    | 只读 | 弹出并返回输出 FIFO 队首字节; FIFO 为空返回 0                                      |
+| `0x08` | `STATUS`  | 只读 | bit0 `DATA_READY`, bit1 `OVERRUN`, bit2 `ENABLED`, bit3 `IRQ_ENABLED`              |
+| `0x10` | `CONTROL` | 读写 | bit0 `ENABLE`, bit1 `IRQ_ENABLE`, bit2 `FLUSH` (写 1 清空 FIFO 与 OVERRUN, 读为 0) |
 
 - 复位后控制器禁用 (`ENABLE=0`), 输出 FIFO 为空, 容量 1 MiB (1048576 字节).
 - 只有 `ENABLE=1` 时固件才处理宿主事件并把输出字节放入 FIFO; 禁用期间宿主事件在控制器事件队列中暂存(容量 1 MiB, 131072 个 8 字节事件),
@@ -58,12 +58,12 @@ python Scripts/make_runable_img.py .temp/hello.img .temp/bootloader.img .temp/ru
 在 Supervisor 代码段中通过 `@[include(path="...")]` 引入. 所有函数遵循 C ABI:
 参数在 `NR1`/`NR2`, 结果在 `NR1`, 通过 `LR` 返回, 保留 `NR8/NR9/NRA/BPR` 与 `TPR`. 
 
-| 函数              | 输入                        | 行为                                                                                  | 被改写寄存器        |
-|-------------------|-----------------------------|---------------------------------------------------------------------------------------|---------------------|
-| `wind_kbd_init`   | 无                          | 写 `CONTROL=ENABLE|IRQ_ENABLE|FLUSH`, 在 INTC `ENABLE` 中置 Keyboard 线并清其 pending (地址均基于启动信息块 `0x18` 的 `mmio_base`) | `MR`、`NR1`..`NR3`  |
-| `wind_kbd_poll`   | 无                          | 非阻塞读取: 返回下一个字节并清除 Keyboard pending, 无数据返回 `-1`                    | `MR`、`NR1`、`NR2`  |
-| `wind_kbd_getc`   | 无                          | 阻塞读取: 无数据时执行 `TRAP WAIT`, 读取后清除 INTC Keyboard pending 并返回字节       | `MR`、`NR1`、`NR2`  |
-| `wind_kbd_readline`| `NR1`=缓冲区地址, `NR2`=容量 | 带回显与行编辑读取一行, 返回长度(不含 NUL); 缓冲区容量 > 0 时写入 NUL 结尾             | `MR`、`NR1`..`NR7`  |
+| 函数                | 输入                         | 行为                                                                            | 被改写寄存器       |
+|---------------------|------------------------------|---------------------------------------------------------------------------------|--------------------|
+| `wind_kbd_init`     | 无                           | 写 `CONTROL=ENABLE                                                              | IRQ_ENABLE         |FLUSH`, 在 INTC `ENABLE` 中置 Keyboard 线并清其 pending (地址均基于启动信息块 `0x18` 的 `mmio_base`) | `MR`、`NR1`..`NR3`  |
+| `wind_kbd_poll`     | 无                           | 非阻塞读取: 返回下一个字节并清除 Keyboard pending, 无数据返回 `-1`              | `MR`、`NR1`、`NR2` |
+| `wind_kbd_getc`     | 无                           | 阻塞读取: 无数据时执行 `TRAP WAIT`, 读取后清除 INTC Keyboard pending 并返回字节 | `MR`、`NR1`、`NR2` |
+| `wind_kbd_readline` | `NR1`=缓冲区地址, `NR2`=容量 | 带回显与行编辑读取一行, 返回长度(不含 NUL); 缓冲区容量 > 0 时写入 NUL 结尾      | `MR`、`NR1`..`NR7` |
 
 `wind_kbd_readline` 语义:
 
