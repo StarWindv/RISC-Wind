@@ -1,0 +1,6 @@
+[submodule ".repos/QBE/QBE"]
+	path = .repos/QBE/QBE
+	url = https://github.com/starwindv/qbe-wind
+[submodule ".repos/QBE/CProc"]
+	path = .repos/QBE/CProc
+	url = https://github.com/starwindv/cproc-wind

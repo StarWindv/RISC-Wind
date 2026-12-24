@@ -134,13 +134,13 @@ byte    = (mem64[aligned] >> bitoff) & 0xFF
 MMIO 窗口基址为 `mmio_base` (默认 `0x10000000`, 可在 `config.bin` 配置, guest 从启动信息块 `0x18` 读取),
 窗口总长 `0x10000` 字节, 每个设备窗口 `0x1000` 字节 (下表偏移均相对于基址):
 
-| 基址 + 偏移   | 设备              | 寄存器偏移                                                                                          |
-|---------------|-------------------|-----------------------------------------------------------------------------------------------------|
-| `+0x0000`     | 终端 `Terminal`   | `0x00 TX`、`0x08 STATUS`、`0x10 ROWS`、`0x18 COLUMNS`                                              |
-| `+0x1000`     | 时钟 `Clock`      | `0x00 FREQUENCY`、`0x08 CONTROL`、`0x10 TICKS`、`0x18 COMPARE`                                      |
-| `+0x2000`     | MMU 配置          | `0x00 START`、`0x08 LENGTH`、`0x10 PERMISSIONS`、`0x18 COMMAND`、`0x20 STATUS`、`0x28 REGION_COUNT` |
-| `+0x3000`     | 中断控制器 `INTC` | `0x00 PENDING`、`0x08 ENABLE`、`0x10 CLEAR`、`0x18 TRIGGER`                                         |
-| `+0x4000`     | 键盘控制器        | `0x00 DATA`、`0x08 STATUS`、`0x10 CONTROL`                                                          |
+| 基址 + 偏移 | 设备              | 寄存器偏移                                                                                          |
+|-------------|-------------------|-----------------------------------------------------------------------------------------------------|
+| `+0x0000`   | 终端 `Terminal`   | `0x00 TX`、`0x08 STATUS`、`0x10 ROWS`、`0x18 COLUMNS`                                               |
+| `+0x1000`   | 时钟 `Clock`      | `0x00 FREQUENCY`、`0x08 CONTROL`、`0x10 TICKS`、`0x18 COMPARE`                                      |
+| `+0x2000`   | MMU 配置          | `0x00 START`、`0x08 LENGTH`、`0x10 PERMISSIONS`、`0x18 COMMAND`、`0x20 STATUS`、`0x28 REGION_COUNT` |
+| `+0x3000`   | 中断控制器 `INTC` | `0x00 PENDING`、`0x08 ENABLE`、`0x10 CLEAR`、`0x18 TRIGGER`                                         |
+| `+0x4000`   | 键盘控制器        | `0x00 DATA`、`0x08 STATUS`、`0x10 CONTROL`                                                          |
 
 例如初始化时钟并使能: 
 

@@ -33,16 +33,16 @@ cmake -S Compiler/llvm -B Compiler/llvm/build -G Ninja `
 ninja -C Compiler/llvm/build
 ```
 
-四个 `WIND_*` 变量分别指向：
+四个 `WIND_*` 变量分别指向: 
 
-| 变量 | 含义 | 可用环境变量 |
-|---|---|---|
-| `WIND_LLVM_ROOT` | LLVM 18 安装根目录 | `LLVM_HOME` / `LLVM_ROOT` |
-| `WIND_MSVC_DIR` | MSVC 工具链根目录（含 `include/`、`lib/x64/`） | `VCToolsInstallDir` |
-| `WIND_WINDOWS_SDK_DIR` | Windows SDK 根目录 | `WindowsSdkDir` |
-| `WIND_WINDOWS_SDK_VERSION` | Windows SDK 版本目录名 | `WindowsSDKVersion` |
+| 变量                       | 含义                                           | 可用环境变量              |
+|----------------------------|------------------------------------------------|---------------------------|
+| `WIND_LLVM_ROOT`           | LLVM 18 安装根目录                             | `LLVM_HOME` / `LLVM_ROOT` |
+| `WIND_MSVC_DIR`            | MSVC 工具链根目录（含 `include/`、`lib/x64/`） | `VCToolsInstallDir`       |
+| `WIND_WINDOWS_SDK_DIR`     | Windows SDK 根目录                             | `WindowsSdkDir`           |
+| `WIND_WINDOWS_SDK_VERSION` | Windows SDK 版本目录名                         | `WindowsSDKVersion`       |
 
-其他说明：
+其他说明: 
 
 - `cmake/Toolchain.cmake` 会设置 `clang-cl`、`lld-link`、`llvm-mt` 以及 Windows SDK 的 `rc.exe` 路径，
   并把 MSVC/Windows SDK 头文件与库路径显式写入编译和链接参数。
@@ -51,7 +51,7 @@ ninja -C Compiler/llvm/build
   无法自动找到时可额外传入 `-DWIND_TABLEGEN=<llvm-tblgen>`。
 - 若 `ninja` 不在 `PATH` 中，追加 `-DCMAKE_MAKE_PROGRAM=<ninja-executable>`。
 
-构建产物：
+构建产物: 
 
 ```text
 Compiler/llvm/build/windllc-llvm.exe
@@ -61,7 +61,7 @@ Compiler/llvm/build/gen/WindGenInstrInfo.inc
 
 ## 快速使用
 
-以 [`Examples/fib30.c`](../../Examples/fib30.c) 为例：
+以 [`Examples/fib30.c`](../../Examples/fib30.c) 为例: 
 
 ```c
 long fib(long n) {
@@ -86,11 +86,11 @@ Compiler\llvm\build\windllc-llvm.exe .temp\fib30.ll `
 build\windasm.exe .temp\fib30.s -o .temp\fib30.img -e _start
 ```
 
-`--start entry` 会在输出中附加 `_start` 包装代码：设置栈顶、调用 `entry`，返回后执行 `HALT`。
+`--start entry` 会在输出中附加 `_start` 包装代码: 设置栈顶、调用 `entry`，返回后执行 `HALT`。
 默认栈顶是 `0x1F000`，可用 `--stack-top <地址>` 修改。对于 `fib(30)`，程序停机时结果 `832040`
 位于寄存器 `NR1`。
 
-如果手上已有 LLVM IR 文件，可以先用 `opt` 单独运行优化管线，再交给 `windllc-llvm`：
+如果手上已有 LLVM IR 文件，可以先用 `opt` 单独运行优化管线，再交给 `windllc-llvm`: 
 
 ```powershell
 opt -O2 input.ll -S -o input.opt.ll
@@ -99,13 +99,13 @@ Compiler\llvm\build\windllc-llvm.exe input.opt.ll -o output.s --start entry
 
 ### 驱动选项
 
-| 选项 | 默认值 | 说明 |
-|---|---|---|
-| `<input.ll>` | 必填 | 输入 LLVM IR 文件 |
-| `-o <file>` | `-`（标准输出） | 输出 WindAssembly 文件 |
-| `--start <symbol>` | 空（不生成 `_start`） | 生成 `_start` 包装并调用指定函数 |
-| `--stack-top <value>` | `0x1F000` | `_start` 设置的初始 `TPR` 值 |
-| `-mtriple <triple>` | `wind-unknown-none` | 目标 triple |
+| 选项                  | 默认值                | 说明                             |
+|-----------------------|-----------------------|----------------------------------|
+| `<input.ll>`          | 必填                  | 输入 LLVM IR 文件                |
+| `-o <file>`           | `-`（标准输出）       | 输出 WindAssembly 文件           |
+| `--start <symbol>`    | 空（不生成 `_start`） | 生成 `_start` 包装并调用指定函数 |
+| `--stack-top <value>` | `0x1F000`             | `_start` 设置的初始 `TPR` 值     |
+| `-mtriple <triple>`   | `wind-unknown-none`   | 目标 triple                      |
 
 ### 在模拟器上运行
 
@@ -114,21 +114,21 @@ Compiler\llvm\build\windllc-llvm.exe input.opt.ll -o output.s --start entry
 
 ## 实现概览
 
-| 文件 | 作用 |
-|---|---|
-| `Wind.td` | 寄存器、真实指令、伪指令与指令属性定义（TableGen） |
-| `WindTargetMachine.*` | `TargetMachine`、数据布局、Pass 配置、`_start` 包装注入 |
-| `WindISelLowering.*` | 调用约定、参数/返回值 lowering、全局地址、常量、动态操作与 libcall 降级 |
-| `WindISelDAGToDAG.*` | SelectionDAG 到 MachineInstr 的指令选择、调用与返回处理 |
-| `WindExpandPseudos.cpp` | 寄存器分配前的伪指令展开（可能创建虚拟临时寄存器） |
-| `WindInstrInfo.*` | 指令信息、分支/调用相关辅助、寄存器类操作 |
-| `WindRegisterInfo.*` | 寄存器表、保留寄存器、调用保留掩码、callee-saved 定义 |
-| `WindFrameLowering.*` | 栈帧布局、prologue/epilogue |
-| `WindEmitPass.cpp` | 寄存器分配后的伪指令展开和 WindAssembly 文本发射 |
-| `WindMCTargetDesc.*` | MC 层寄存器/指令/子目标信息 |
-| `WindDriver.cpp` | 可执行文件入口：解析 IR、创建目标机器、降级内存内建函数、调用 Pass 管线 |
+| 文件                    | 作用                                                                    |
+|-------------------------|-------------------------------------------------------------------------|
+| `Wind.td`               | 寄存器、真实指令、伪指令与指令属性定义（TableGen）                      |
+| `WindTargetMachine.*`   | `TargetMachine`、数据布局、Pass 配置、`_start` 包装注入                 |
+| `WindISelLowering.*`    | 调用约定、参数/返回值 lowering、全局地址、常量、动态操作与 libcall 降级 |
+| `WindISelDAGToDAG.*`    | SelectionDAG 到 MachineInstr 的指令选择、调用与返回处理                 |
+| `WindExpandPseudos.cpp` | 寄存器分配前的伪指令展开（可能创建虚拟临时寄存器）                      |
+| `WindInstrInfo.*`       | 指令信息、分支/调用相关辅助、寄存器类操作                               |
+| `WindRegisterInfo.*`    | 寄存器表、保留寄存器、调用保留掩码、callee-saved 定义                   |
+| `WindFrameLowering.*`   | 栈帧布局、prologue/epilogue                                             |
+| `WindEmitPass.cpp`      | 寄存器分配后的伪指令展开和 WindAssembly 文本发射                        |
+| `WindMCTargetDesc.*`    | MC 层寄存器/指令/子目标信息                                             |
+| `WindDriver.cpp`        | 可执行文件入口: 解析 IR、创建目标机器、降级内存内建函数、调用 Pass 管线 |
 
-当前数据布局字符串为：
+当前数据布局字符串为: 
 
 ```text
 e-m:e-p:64:64-i64:64-i32:32-i16:16-i8:8-n32:64-S128
@@ -140,7 +140,7 @@ e-m:e-p:64:64-i64:64-i32:32-i16:16-i8:8-n32:64-S128
 全局数据与字符串、结构体/数组的 `getelementptr`、`llvm.memcpy`/`memmove`/`memset` 以及
 跨模块链接；详细 ABI 和限制见 [`../abi.md`](../abi.md)。
 
-主要限制：
+主要限制: 
 
 - 不支持浮点、向量、`i128`、原子操作、可变参数、按值聚合参数/返回、内联汇编和异常/调试信息；
 - 全局地址通过 `ADDR` 与 64-bit 绝对地址重定位支持完整 64-bit 镜像地址空间，不支持 PIC 和 TLS；
@@ -151,7 +151,7 @@ e-m:e-p:64:64-i64:64-i32:32-i16:16-i8:8-n32:64-S128
 ## 测试
 
 在根目录构建后，如果 `Compiler/llvm/build/windllc-llvm.exe` 存在（或配置时用
-`-DWIND_LLVM_WINDLLC=<path>` 指定了路径），CMake 会注册 `compiler_llvm_test`：
+`-DWIND_LLVM_WINDLLC=<path>` 指定了路径），CMake 会注册 `compiler_llvm_test`: 
 
 ```powershell
 ctest --test-dir build -R compiler_llvm_test --output-on-failure
