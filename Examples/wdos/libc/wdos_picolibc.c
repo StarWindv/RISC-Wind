@@ -20,6 +20,7 @@
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/times.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -313,6 +314,26 @@ int gettimeofday(struct timeval *__restrict now, void *__restrict tz) {
     now->tv_sec = (time_t)(ticks / frequency);
     now->tv_usec = (suseconds_t)(((ticks % frequency) * 1000000ULL) / frequency);
     return 0;
+}
+
+// picolibc's <sys/param.h> uses HZ=60 for the traditional times() tick rate.
+// wdos is single-tasking, so process time is approximated by elapsed clock time.
+#define WDOS_TIMES_HZ 60ULL
+
+clock_t times(struct tms *buffer) {
+    struct timeval now;
+    if (gettimeofday(&now, NULL) != 0) {
+        return (clock_t)-1;
+    }
+    uint64_t microseconds = (uint64_t)now.tv_sec * 1000000ULL + (uint64_t)now.tv_usec;
+    uint64_t ticks = (microseconds * WDOS_TIMES_HZ) / 1000000ULL;
+    if (buffer != NULL) {
+        buffer->tms_utime = (clock_t)ticks;
+        buffer->tms_stime = 0;
+        buffer->tms_cutime = 0;
+        buffer->tms_cstime = 0;
+    }
+    return (clock_t)ticks;
 }
 
 clock_t clock(void) {
