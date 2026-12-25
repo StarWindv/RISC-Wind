@@ -152,6 +152,11 @@ void ext2_get_info(const Ext2Volume *volume, Ext2Info *info);
 // blocks_per_group 0 selects 32768 (the maximum for 4096-byte blocks);
 // inodes_per_group 0 selects an automatic value (one inode per 16 KiB).
 int ext2_format(const Ext2Device *device, const Ext2FormatOptions *options);
+// Grow an existing ext2 volume in place. The underlying device must already
+// expose at least new_block_count blocks starting at first_block. The volume
+// keeps its existing blocks_per_group, inodes_per_group and GDT reservation;
+// growing past the reserved GDT capacity is rejected with EXT2_ERR_RANGE.
+int ext2_resize(const Ext2Device *device, uint64_t first_block, uint64_t new_block_count);
 
 // Resolve path against start_inode (absolute paths start at the root inode).
 int ext2_resolve(Ext2Volume *volume, uint32_t start_inode, const char *path, uint32_t *inode_out);

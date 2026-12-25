@@ -179,6 +179,52 @@ bool wdos_host_disk_open_readonly(const char *path, WdosHostDisk *disk, char *er
     return host_disk_open_mode(path, disk, false, error, error_size);
 }
 
+bool wdos_host_disk_resize(WdosHostDisk *disk, uint64_t new_data_block_count, char *error, size_t error_size) {
+    if (disk == NULL || disk->file == NULL || !disk->writable) {
+        host_set_error(error, error_size, "SSD image is not open for writing");
+        return false;
+    }
+    if (new_data_block_count <= disk->data_block_count) {
+        host_set_error(error, error_size, "new SSD data area must be larger than the current one");
+        return false;
+    }
+    if (new_data_block_count > UINT64_MAX - disk->data_start_block) {
+        host_set_error(error, error_size, "SSD image is too large");
+        return false;
+    }
+    uint64_t new_total_blocks = new_data_block_count + disk->data_start_block;
+    if (new_total_blocks > (uint64_t)INT64_MAX / disk->block_size) {
+        host_set_error(error, error_size, "SSD image is too large");
+        return false;
+    }
+    uint64_t new_total_bytes = new_total_blocks * disk->block_size;
+    if (!host_file_seek(disk->file, new_total_bytes - 1U)) {
+        host_set_error(error, error_size, "cannot extend SSD image file");
+        return false;
+    }
+    uint8_t zero = 0;
+    if (fwrite(&zero, 1, 1, disk->file) != 1 || fflush(disk->file) != 0) {
+        host_set_error(error, error_size, "cannot extend SSD image file");
+        return false;
+    }
+    uint8_t metadata[WDOS_HOST_BLOCK_SIZE];
+    if (!host_file_seek(disk->file, 0) || fread(metadata, 1, sizeof(metadata), disk->file) != sizeof(metadata)) {
+        host_set_error(error, error_size, "cannot read SSD metadata block");
+        return false;
+    }
+    wdos_host_write_le64(metadata + 0x10, new_total_blocks);
+    wdos_host_write_le64(metadata + 0x20, new_data_block_count);
+    if (!host_file_seek(disk->file, 0)
+        || fwrite(metadata, 1, sizeof(metadata), disk->file) != sizeof(metadata)
+        || fflush(disk->file) != 0) {
+        host_set_error(error, error_size, "cannot update SSD metadata block");
+        return false;
+    }
+    disk->total_block_count = new_total_blocks;
+    disk->data_block_count = new_data_block_count;
+    return true;
+}
+
 void wdos_host_disk_close(WdosHostDisk *disk) {
     if (disk == NULL) {
         return;
@@ -427,27 +473,72 @@ bool wdos_host_add_file(Ext2Volume *volume, const char *host_path, const char *d
     }
     uint8_t buffer[WDOS_HOST_BLOCK_SIZE];
     uint64_t offset = 0;
-    bool ok = true;
+    int write_result = EXT2_OK;
+    bool source_read_failed = false;
     for (;;) {
         size_t received = fread(buffer, 1, sizeof(buffer), source);
         if (received == 0) {
             if (ferror(source)) {
-                ok = false;
+                source_read_failed = true;
             }
             break;
         }
         uint64_t written = 0;
         result = ext2_file_write(&file, offset, buffer, received, &written);
-        if (result != EXT2_OK || written != received) {
-            ok = false;
+        if (result != EXT2_OK) {
+            write_result = result;
+            break;
+        }
+        if (written != received) {
+            write_result = EXT2_ERR_IO;
             break;
         }
         offset += written;
     }
     int close_result = ext2_close(&file);
     fclose(source);
-    if (!ok || close_result != EXT2_OK) {
-        snprintf(error, error_size, "write to '%s' failed", normalized);
+    if (write_result != EXT2_OK || close_result != EXT2_OK || source_read_failed) {
+        int cleanup_result = ext2_delete_file(volume, parent_inode, leaf);
+        if (source_read_failed) {
+            if (cleanup_result == EXT2_OK) {
+                snprintf(error, error_size, "read from '%s' failed", host_path);
+            } else {
+                snprintf(
+                    error,
+                    error_size,
+                    "read from '%s' failed; removing partial '%s' failed (%d)",
+                    host_path,
+                    normalized,
+                    cleanup_result
+                );
+            }
+        } else if (write_result != EXT2_OK) {
+            if (cleanup_result == EXT2_OK) {
+                snprintf(error, error_size, "write to '%s' failed (%d)", normalized, write_result);
+            } else {
+                snprintf(
+                    error,
+                    error_size,
+                    "write to '%s' failed (%d); removing partial file failed (%d)",
+                    normalized,
+                    write_result,
+                    cleanup_result
+                );
+            }
+        } else {
+            if (cleanup_result == EXT2_OK) {
+                snprintf(error, error_size, "close of '%s' failed (%d)", normalized, close_result);
+            } else {
+                snprintf(
+                    error,
+                    error_size,
+                    "close of '%s' failed (%d); removing partial file failed (%d)",
+                    normalized,
+                    close_result,
+                    cleanup_result
+                );
+            }
+        }
         return false;
     }
     return true;

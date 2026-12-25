@@ -71,6 +71,7 @@ EXT2_SOURCES = [
     "ext2_file.c",
     "ext2_dir.c",
     "ext2_format.c",
+    "ext2_resize.c",
     "ext2_check.c",
 ]
 

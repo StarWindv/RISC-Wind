@@ -152,6 +152,7 @@ int ext2_file_write(
     uint32_t preferred_group = ext2_inode_group(volume, file->inode);
     uint64_t remaining = length;
     uint64_t position = offset;
+    int write_error = EXT2_OK;
     while (remaining > 0) {
         uint32_t logical = (uint32_t)(position / volume->block_size);
         uint32_t block_offset = (uint32_t)(position % volume->block_size);
@@ -162,14 +163,17 @@ int ext2_file_write(
         uint32_t physical = 0;
         int result = ext2_inode_map_block(volume, file->inode_data, logical, true, preferred_group, &physical);
         if (result != EXT2_OK) {
-            return result;
+            write_error = result;
+            break;
         }
         if (physical == 0) {
-            return EXT2_ERR_CORRUPT;
+            write_error = EXT2_ERR_CORRUPT;
+            break;
         }
         uint8_t *block = ext2_cache_get(volume, physical);
         if (block == NULL) {
-            return EXT2_ERR_IO;
+            write_error = EXT2_ERR_IO;
+            break;
         }
         for (uint64_t index = 0; index < chunk; index++) {
             block[block_offset + index] = source[index];
@@ -182,15 +186,15 @@ int ext2_file_write(
     }
     uint32_t mode = ext2_le16(file->inode_data + EXT2_INODE_MODE);
     uint64_t old_size = ext2_inode_size_of(file->inode_data, mode);
-    if (position > old_size) {
+    if (*bytes_written > 0 && position > old_size) {
         ext2_inode_set_size_value(file->inode_data, mode, position);
     }
-    int result = ext2_inode_write(volume, file->inode, file->inode_data);
-    if (result != EXT2_OK) {
-        return result;
+    int commit_result = ext2_inode_write(volume, file->inode, file->inode_data);
+    if (commit_result != EXT2_OK) {
+        return commit_result;
     }
     file->dirty = 0;
-    return EXT2_OK;
+    return write_error;
 }
 
 static int ext2_file_zero_block_tail(Ext2Volume *volume, Ext2File *file, uint64_t offset, uint64_t limit) {

@@ -44,6 +44,7 @@
 | `ext2_unmount` / `ext2_sync`                  | 写回超级块与脏缓存块                                                        |
 | `ext2_get_info`                               | 读取总块数、空闲块/inode、卷标等                                            |
 | `ext2_format`                                 | 格式化新卷 (可指定 `first_block`、块数、每组块数/inode 数、卷标、UUID 种子) |
+| `ext2_resize`                                 | 原地扩大已有卷 (保留文件与布局, 新增块组并更新位图/描述符/备份)          |
 | `ext2_resolve`                                | 解析路径 (绝对路径从根开始, 相对路径从给定 inode 开始)                      |
 | `ext2_get_stat`                               | 读取 inode 类型、权限位、链接数、大小、占用字节                             |
 | `ext2_open` / `ext2_close` / `ext2_sync_file` | 打开/关闭/写回 inode 句柄                                                   |
@@ -81,6 +82,7 @@
 | `ext2_file.c`     | 文件句柄、流式读写、目录操作与路径解析                               |
 | `ext2_dir.c`      | 目录项解析、查找、增删、空目录判断与 ".." 更新                       |
 | `ext2_format.c`   | ext2 revision 1 卷格式化                                             |
+| `ext2_resize.c`   | ext2 卷原地扩容 (保留数据与布局, 新增块组)                           |
 | `ext2_check.c`    | 一致性检查与修复                                                     |
 | `ext2_test.c`     | 宿主单元测试 (多块组、大文件、稀疏、目录增长、4 GiB+ 文件、损坏修复) |
 
@@ -97,4 +99,5 @@ ctest --test-dir build -R ext2_test --output-on-failure
 
 - `wdos_mkimage`: 生成 `config.bin` 与 `ssd.img`, 在 SSD 镜像中写入 wdos 镜像并格式化 ext2 卷,
   并可通过 `--file <host-file> <dos-path>` 预置文件;
-- `wdos_put`: 向已有的 wdos SSD 镜像的 ext2 卷中添加或替换单个文件.
+- `wdos_put`: 向已有的 wdos SSD 镜像的 ext2 卷中添加或替换单个文件;
+- `wdos_resize`: 原地扩大已有 wdos SSD 镜像中的 ext2 卷.

@@ -62,6 +62,7 @@ add_library(ext2_core STATIC
     Firmware/FileSystem/ext2_file.c
     Firmware/FileSystem/ext2_dir.c
     Firmware/FileSystem/ext2_format.c
+    Firmware/FileSystem/ext2_resize.c
     Firmware/FileSystem/ext2_check.c
 )
 
@@ -134,6 +135,8 @@ add_executable(wdos_put Examples/wdos/tools/wdos_put.c Examples/wdos/tools/wdos_
 target_link_libraries(wdos_put PRIVATE ext2_core)
 add_executable(wdos_get Examples/wdos/tools/wdos_get.c Examples/wdos/tools/wdos_host.c)
 target_link_libraries(wdos_get PRIVATE ext2_core)
+add_executable(wdos_resize Examples/wdos/tools/wdos_resize.c Examples/wdos/tools/wdos_host.c)
+target_link_libraries(wdos_resize PRIVATE ext2_core)
 
 add_executable(macro_test Lib/macro_test.c)
 target_link_libraries(macro_test PRIVATE assembler_core cpu_core)

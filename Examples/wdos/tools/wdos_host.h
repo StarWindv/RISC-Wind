@@ -22,6 +22,7 @@ typedef struct WdosHostDisk {
 bool wdos_host_disk_create(const char *path, uint64_t data_block_count, WdosHostDisk *disk, char *error, size_t error_size);
 bool wdos_host_disk_open(const char *path, WdosHostDisk *disk, char *error, size_t error_size);
 bool wdos_host_disk_open_readonly(const char *path, WdosHostDisk *disk, char *error, size_t error_size);
+bool wdos_host_disk_resize(WdosHostDisk *disk, uint64_t new_data_block_count, char *error, size_t error_size);
 void wdos_host_disk_close(WdosHostDisk *disk);
 int wdos_host_disk_read(void *context, uint64_t block, void *buffer);
 int wdos_host_disk_write(void *context, uint64_t block, const void *buffer);

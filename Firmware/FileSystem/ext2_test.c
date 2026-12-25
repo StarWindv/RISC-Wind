@@ -696,11 +696,121 @@ static void test_corruption_repair(void) {
     mem_device_destroy(&device);
 }
 
+static void test_resize_volume(void) {
+    printf("== growing an ext2 volume in place ==\n");
+    MemDevice device;
+    test_check(mem_device_init(&device, 700), "allocate resize device");
+    Ext2Device raw = mem_ext2_device(&device);
+    Ext2FormatOptions options;
+    memset(&options, 0, sizeof(options));
+    options.first_block = 0;
+    options.block_count = 300;
+    options.blocks_per_group = 128;
+    options.volume_name = "grow";
+    options.uuid_seed = 4321;
+    test_check(ext2_format(&raw, &options) == EXT2_OK, "format 300-block volume");
+
+    Ext2Volume *volume = volume_new();
+    test_check(volume != NULL, "allocate resize volume handle");
+    if (volume == NULL) {
+        mem_device_destroy(&device);
+        return;
+    }
+    test_check(ext2_mount(volume, &raw, 0) == EXT2_OK, "mount 300-block volume");
+    test_check(volume->blocks_count == 300 && volume->group_count == 3, "initial resize geometry");
+
+    uint32_t dir_inode = 0;
+    test_check(ext2_mkdir(volume, EXT2_ROOT_INODE, "keep", &dir_inode) == EXT2_OK, "mkdir /keep before resize");
+    Ext2File file;
+    test_check(ext2_create_file(volume, dir_inode, "data.txt", &file) == EXT2_OK, "create /keep/data.txt");
+    const char *payload = "resize-payload";
+    uint64_t written = 0;
+    test_check(
+        ext2_file_write(&file, 0, payload, strlen(payload), &written) == EXT2_OK
+            && written == strlen(payload),
+        "write /keep/data.txt before resize"
+    );
+    test_check(ext2_close(&file) == EXT2_OK, "close /keep/data.txt before resize");
+    uint32_t old_free_blocks = volume->free_blocks_count;
+    uint32_t old_free_inodes = volume->free_inodes_count;
+    uint32_t old_inodes_count = volume->inodes_count;
+    test_check(ext2_unmount(volume) == EXT2_OK, "unmount before resize");
+
+    test_check(ext2_resize(&raw, 0, 300) == EXT2_ERR_RANGE, "resize rejects unchanged size");
+    test_check(ext2_resize(&raw, 0, 200) == EXT2_ERR_RANGE, "resize rejects shrinking");
+    test_check(ext2_resize(&raw, 0, 600) == EXT2_OK, "grow volume from 300 to 600 blocks");
+
+    uint8_t *backup = mem_page(&device, 384);
+    test_check(
+        backup != NULL
+            && ext2_le16(backup + EXT2_SUPER_OFFSET_MAGIC) == EXT2_SUPER_MAGIC
+            && ext2_le32(backup + EXT2_SUPER_BLOCKS_COUNT) == 600,
+        "new group backup superblock updated"
+    );
+
+    test_check(ext2_mount(volume, &raw, 0) == EXT2_OK, "mount grown volume");
+    test_check(volume->blocks_count == 600 && volume->group_count == 5, "grown resize geometry");
+    test_check(volume->inodes_count == old_inodes_count + 64U, "grown inode count");
+    test_check(volume->free_inodes_count == old_free_inodes + 64U, "grown free inodes");
+    test_check(volume->free_blocks_count == old_free_blocks + 292U, "grown free blocks");
+
+    uint8_t buffer[64];
+    uint64_t size = 0;
+    test_check(
+        read_file(volume, "/keep/data.txt", buffer, sizeof(buffer), &size)
+            && size == strlen(payload)
+            && memcmp(buffer, payload, size) == 0,
+        "existing file survives resize"
+    );
+
+    uint32_t root_inode = EXT2_ROOT_INODE;
+    test_check(ext2_create_file(volume, root_inode, "after.bin", &file) == EXT2_OK, "create file in grown volume");
+    uint8_t page[EXT2_BLOCK_SIZE];
+    for (uint32_t index = 0; index < EXT2_BLOCK_SIZE; index++) {
+        page[index] = (uint8_t)(index * 7U + 1U);
+    }
+    bool write_ok = true;
+    for (uint32_t block = 0; block < 17; block++) {
+        uint64_t count = 0;
+        if (ext2_file_write(&file, (uint64_t)block * EXT2_BLOCK_SIZE, page, sizeof(page), &count) != EXT2_OK
+            || count != sizeof(page)) {
+            write_ok = false;
+            break;
+        }
+    }
+    test_check(write_ok, "write new file in grown volume");
+    test_check(ext2_close(&file) == EXT2_OK, "close grown file");
+    uint32_t after_inode = 0;
+    uint64_t out_read = 0;
+    uint8_t first_block[EXT2_BLOCK_SIZE];
+    test_check(
+        ext2_resolve(volume, EXT2_ROOT_INODE, "/after.bin", &after_inode) == EXT2_OK
+            && ext2_open(volume, after_inode, &file) == EXT2_OK
+            && ext2_file_size(&file) == 17U * EXT2_BLOCK_SIZE
+            && ext2_file_read(&file, 0, first_block, sizeof(first_block), &out_read) == EXT2_OK
+            && out_read == sizeof(first_block)
+            && memcmp(first_block, page, sizeof(first_block)) == 0,
+        "read new file in grown volume"
+    );
+    test_check(ext2_close(&file) == EXT2_OK, "close after reading grown file");
+    test_check(ext2_delete_file(volume, root_inode, "after.bin") == EXT2_OK, "delete new file in grown volume");
+
+    Ext2CheckReport report;
+    test_check(ext2_check(volume, false, &report) == EXT2_OK && report.errors == 0, "grown volume passes check");
+    if (report.errors != 0) {
+        fprintf(stderr, "  first resize check error: %s\n", report.first_error);
+    }
+    test_check(ext2_unmount(volume) == EXT2_OK, "unmount grown volume");
+    free(volume);
+    mem_device_destroy(&device);
+}
+
 int main(void) {
     test_basic_volume();
     test_large_volume();
     test_huge_volume_page_size();
     test_corruption_repair();
+    test_resize_volume();
     if (failures != 0) {
         fprintf(stderr, "%d ext2 test(s) failed (%d checks)\n", failures, checks_run);
         return 1;

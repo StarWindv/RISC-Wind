@@ -26,7 +26,7 @@
 | `Examples/wdos/lua/`                        | Lua 解释器链接脚本 (`lua.ld`) 与镜像内测试脚本              |
 | `Examples/wdos/examples/`                   | 镜像内示例源码 (`hello.c`, `tiny.c`, `hello.lua`)           |
 | `Examples/wdos/programs/`                   | 示例程序 (`hello.c`, `status.c`, `fault.c`)                 |
-| `Examples/wdos/tools/`                      | 宿主工具 `wdos_mkimage`, `wdos_put` 与 `wdos_get` 的 C 源码 |
+| `Examples/wdos/tools/`                      | 宿主工具 `wdos_mkimage`, `wdos_put`, `wdos_get` 与 `wdos_resize` 的 C 源码 |
 | `Examples/wdos/tests/`                      | 集成测试脚本 (`wdos_test.cmake` 与三份会话输入)             |
 
 wdos 使用两个独立提取的驱动库:
@@ -287,7 +287,7 @@ M2libc. 需要 picolibc 时可以使用 `/cproc.img` + `/qbe.img` 的完整流�
 
 前置条件: 已按根目录 README 构建模拟器与工具链 (`build/windasm.exe`, `build/windld.exe`,
 `build/emulator.exe`), 并已构建 LLVM 后端 (`Compiler/llvm/build/windllc-llvm.exe`),
-同时存在 CMake 构建的宿主工具 `build/wdos_mkimage.exe`, `build/wdos_put.exe` 与 `build/wdos_get.exe`.
+同时存在 CMake 构建的宿主工具 `build/wdos_mkimage.exe`, `build/wdos_put.exe`, `build/wdos_get.exe` 与 `build/wdos_resize.exe`.
 
 guest 工具链还需要:
 
@@ -335,9 +335,17 @@ build/wdos_put.exe .temp/out/ssd.img .temp/wdos/hello.img /again.img
 # 从已有 SSD 镜像中提取文件或整个目录树
 build/wdos_get.exe .temp/out/ssd.img / .temp/extracted
 build/wdos_get.exe .temp/out/ssd.img /work/note.txt .temp/note.txt
+
+# 原地扩大已有 SSD 镜像内的 ext2 卷 (保留全部文件与 config.bin, 无需重建镜像)
+build/wdos_resize.exe .temp/out/ssd.img 16384
 ```
 
 `wdos_get` 以只读方式打开 SSD 镜像, 不会修改镜像; 提取目录时会在 host 端创建对应目录并递归输出所有文件.
+`wdos_put`/`wdos_mkimage` 写入文件失败时会删除创建到一半的目标文件并报告 ext2 错误码
+(例如 `(-7)` 表示卷空间不足), 不会留下截断的程序镜像.
+`wdos_resize` 在模拟器未使用该镜像时原地增长 ext2 卷: 它扩展 SSD 文件与元数据, 更新超级块、
+块组描述符、块位图、inode 表和稀疏超级块备份, 不移动已有文件, 也不修改 `config.bin`;
+目前只支持扩大卷 (不能缩小), 目标大小不能超过卷原有 GDT 预留可容纳的块组范围.
 
 `wdos_mkimage` 的 `--volume-blocks` 必须与镜像中 ext2 卷自身的块数独立配置:
 镜像只负责把 DOS 镜像放在块 0, 卷起始块由镜像实际占用块数自动决定, wdos 运行时同样通过读取
