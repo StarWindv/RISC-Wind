@@ -22,6 +22,33 @@
 #define WDOS_SYSCALL_FTRUNCATE 8
 #define WDOS_SYSCALL_IOCTL 9
 #define WDOS_SYSCALL_RENAME 10
+#define WDOS_SYSCALL_STAT 11
+#define WDOS_SYSCALL_READDIR 12
+
+#define WDOS_NAME_MAX 256
+
+// File metadata returned by WDOS_SYSCALL_STAT. The layout is fixed because it
+// is copied directly between the kernel and program address spaces.
+typedef struct WdosFileStat {
+    uint32_t inode;
+    uint32_t mode;
+    uint32_t links_count;
+    uint32_t file_type;
+    uint64_t size;
+    uint64_t blocks_bytes;
+} WdosFileStat;
+
+// Directory entry returned by WDOS_SYSCALL_READDIR (index 0-based, excluding
+// "." and "..").
+typedef struct WdosDirEntry {
+    char name[WDOS_NAME_MAX];
+    uint32_t inode;
+    uint32_t mode;
+    uint32_t links_count;
+    uint32_t file_type;
+    uint64_t size;
+    uint64_t blocks_bytes;
+} WdosDirEntry;
 
 // Terminal ioctl requests (WDOS_SYSCALL_IOCTL: arg0 = fd, arg1 = request,
 // arg2 = request-specific scalar or packed mode value).
@@ -34,6 +61,7 @@
 #define WDOS_IOCTL_GET_TERMIOS 1
 #define WDOS_IOCTL_SET_TERMIOS 2
 #define WDOS_IOCTL_GET_WINSIZE 3
+#define WDOS_IOCTL_ISATTY 4
 
 #define WDOS_TTY_FLAG_CANONICAL 0x01
 #define WDOS_TTY_FLAG_ECHO 0x02

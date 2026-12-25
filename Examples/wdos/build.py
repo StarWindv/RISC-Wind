@@ -63,6 +63,7 @@ LUA_DIR = ROOT / ".repos" / "lua"
 LUA_PORT_DIR = WDOS_DIR / "lua"
 QUICKJS_DIR = ROOT / ".repos" / "quickjs"
 QUICKJS_PORT_DIR = WDOS_DIR / "quickjs"
+TREE_PORT_DIR = WDOS_DIR / "tree"
 
 KERNEL_STACK_TOP = 0x500000
 MEMORY_SIZE = 0x4000000
@@ -784,6 +785,22 @@ class Builder:
         )
         return image
 
+    def build_tree(self) -> Path:
+        objects: list[Path] = []
+        for source in [
+            TREE_PORT_DIR / "tree.c",
+            TREE_PORT_DIR / "color.c",
+            TREE_PORT_DIR / "pattern.c",
+            TREE_PORT_DIR / "options.c",
+            TREE_PORT_DIR / "util.c",
+        ]:
+            output = self.toolchain_dir / f"tree_{source.stem}.rwo"
+            self.compile_wind_c(source, output)
+            objects.append(output)
+        image = self.out_dir / "tree.img"
+        self.link_picolibc_image(image, objects)
+        return image
+
     def stage_text(self, source: Path, dos_path: str) -> tuple[Path, str]:
         parts = [part for part in dos_path.split("/") if part]
         target = self.stage_dir.joinpath(*parts)
@@ -803,6 +820,7 @@ class Builder:
         cproc_image: Path | None = None,
         lua_image: Path | None = None,
         qjs_image: Path | None = None,
+        tree_image: Path | None = None,
     ) -> list[tuple[Path, str]]:
         files: list[tuple[Path, str]] = [
             (m2_image, "/m2.img"),
@@ -839,6 +857,8 @@ class Builder:
             qjs_test = QUICKJS_PORT_DIR / "qjs_test.js"
             if qjs_test.exists():
                 files.append(self.stage_text(qjs_test, "/qjs_test.js"))
+        if tree_image is not None:
+            files.append((tree_image, "/tree.img"))
         for source in sorted((PICOLIBC_DIR / "libc" / "include").rglob("*.h")):
             if source.is_file():
                 relative = source.relative_to(PICOLIBC_DIR / "libc" / "include")
@@ -933,6 +953,7 @@ def main() -> int:
             cproc_image = builder.build_guest_cproc() if CPROC_DIR.exists() else None
             lua_image = builder.build_lua() if LUA_DIR.exists() else None
             qjs_image = builder.build_quickjs() if QUICKJS_DIR.exists() else None
+            tree_image = builder.build_tree()
             extra_files = builder.collect_toolchain_files(
                 m2_image,
                 libc_core,
@@ -944,6 +965,7 @@ def main() -> int:
                 cproc_image,
                 lua_image,
                 qjs_image,
+                tree_image,
             )
         else:
             print("skipping guest toolchain: .repos/M2-Planet or .repos/picolibc not found")

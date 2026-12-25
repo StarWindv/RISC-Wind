@@ -115,6 +115,20 @@ if(EXISTS "${WORKDIR}/qjs.img")
     endif()
 endif()
 
+if(EXISTS "${WORKDIR}/tree.img")
+    run_wdos_session("${SOURCEDIR}/Examples/wdos/tests/session_tree.txt" 6000000000 SESSION_TREE_OUTPUT)
+
+    require_text("${SESSION_TREE_OUTPUT}" "|-- a.txt" "session tree ASCII layout")
+    require_text("${SESSION_TREE_OUTPUT}" "8 directories, 4 files" "session tree report")
+    require_text("${SESSION_TREE_OUTPUT}" "8 directories, 5 files" "session tree hidden files")
+    require_text("${SESSION_TREE_OUTPUT}" "8 directories" "session tree dirs only")
+    require_text("${SESSION_TREE_OUTPUT}" "chain/one/two/three" "session tree condense")
+    require_text("${SESSION_TREE_OUTPUT}" "tree v2.3.2" "session tree version")
+    require_text("${SESSION_TREE_OUTPUT}" "usage: tree [options] [directory ...]" "session tree help")
+    require_text("${SESSION_TREE_OUTPUT}" "[01;34m" "session tree colors")
+    require_text("${SESSION_TREE_OUTPUT}" "used in 8 directories, 4 files" "session tree du")
+endif()
+
 run_wdos_session("${SOURCEDIR}/Examples/wdos/tests/session2.txt" 800000000 SESSION2_OUTPUT)
 
 require_text("${SESSION2_OUTPUT}" "[WDOS] mounted ext2 volume 'wdos'" "session2 mounted")

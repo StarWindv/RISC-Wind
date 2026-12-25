@@ -358,6 +358,11 @@ static long syscall_ioctl(uint64_t fd, uint64_t request, uint64_t value) {
             wdos_console_get_winsize(&rows, &columns);
             return ((long)rows << 16) | (long)columns;
         }
+        case WDOS_IOCTL_ISATTY:
+            if (fd == 0) {
+                return 1;
+            }
+            return active_shell != NULL && active_shell->output.to_file ? 0 : 1;
         default:
             return -WDOS_ENOTTY;
     }
@@ -383,6 +388,120 @@ static long syscall_unlink(uint64_t path_address) {
         result = ext2_delete_file(active_shell->volume, parent_inode, leaf);
     }
     return syscall_error(result);
+}
+
+static void fill_file_stat(WdosFileStat *output, const Ext2Stat *stat) {
+    wdos_memset(output, 0, sizeof(*output));
+    output->inode = stat->inode;
+    output->mode = stat->mode;
+    output->links_count = stat->links_count;
+    uint32_t type = stat->mode & EXT2_MODE_TYPE_MASK;
+    if (type == EXT2_MODE_DIR) {
+        output->file_type = EXT2_DIR_ENTRY_DIR;
+    } else if (type == EXT2_MODE_SYMLINK) {
+        output->file_type = EXT2_DIR_ENTRY_SYMLINK;
+    } else {
+        output->file_type = EXT2_DIR_ENTRY_FILE;
+    }
+    output->size = stat->size;
+    output->blocks_bytes = stat->blocks_bytes;
+}
+
+static long syscall_stat(uint64_t path_address, uint64_t output_address) {
+    if (active_shell == NULL || !active_shell->volume_mounted
+        || path_address == 0 || output_address == 0) {
+        return -WDOS_EINVAL;
+    }
+    const char *path = (const char *)(uintptr_t)path_address;
+    char normalized[WDOS_PATH_MAX];
+    if (!wdos_path_normalize(active_shell->cwd_path, path, normalized, sizeof(normalized))) {
+        return -WDOS_ENAMETOOLONG;
+    }
+    uint32_t inode = 0;
+    int result = ext2_resolve(active_shell->volume, EXT2_ROOT_INODE, normalized, &inode);
+    if (result != EXT2_OK) {
+        return syscall_error(result);
+    }
+    Ext2Stat stat;
+    result = ext2_get_stat(active_shell->volume, inode, &stat);
+    if (result != EXT2_OK) {
+        return syscall_error(result);
+    }
+    fill_file_stat((WdosFileStat *)(uintptr_t)output_address, &stat);
+    return 0;
+}
+
+typedef struct ReaddirContext {
+    Ext2Volume *volume;
+    uint64_t target_index;
+    uint64_t current_index;
+    WdosDirEntry *output;
+    bool found;
+    int error;
+} ReaddirContext;
+
+static int readdir_visitor(const char *name, uint8_t file_type, uint32_t inode, void *context) {
+    ReaddirContext *state = (ReaddirContext *)context;
+    if (wdos_streq(name, ".") || wdos_streq(name, "..")) {
+        return 0;
+    }
+    if (state->current_index++ != state->target_index) {
+        return 0;
+    }
+    Ext2Stat stat;
+    int result = ext2_get_stat(state->volume, inode, &stat);
+    if (result != EXT2_OK) {
+        state->error = result;
+        return 1;
+    }
+    wdos_memset(state->output, 0, sizeof(*state->output));
+    size_t length = wdos_strlen(name);
+    if (length >= WDOS_NAME_MAX) {
+        length = WDOS_NAME_MAX - 1;
+    }
+    wdos_memcpy(state->output->name, name, length);
+    state->output->name[length] = '\0';
+    state->output->inode = inode;
+    state->output->mode = stat.mode;
+    state->output->links_count = stat.links_count;
+    state->output->file_type = file_type;
+    state->output->size = stat.size;
+    state->output->blocks_bytes = stat.blocks_bytes;
+    state->found = true;
+    return 1;
+}
+
+static long syscall_readdir(uint64_t inode_value, uint64_t index, uint64_t output_address) {
+    if (active_shell == NULL || !active_shell->volume_mounted || output_address == 0) {
+        return -WDOS_EINVAL;
+    }
+    if (inode_value > 0xFFFFFFFFULL) {
+        return -WDOS_EINVAL;
+    }
+    uint32_t inode = (uint32_t)inode_value;
+    Ext2Stat stat;
+    int result = ext2_get_stat(active_shell->volume, inode, &stat);
+    if (result != EXT2_OK) {
+        return syscall_error(result);
+    }
+    if ((stat.mode & EXT2_MODE_TYPE_MASK) != EXT2_MODE_DIR) {
+        return -WDOS_ENOTDIR;
+    }
+    ReaddirContext context;
+    context.volume = active_shell->volume;
+    context.target_index = index;
+    context.current_index = 0;
+    context.output = (WdosDirEntry *)(uintptr_t)output_address;
+    context.found = false;
+    context.error = EXT2_OK;
+    result = ext2_read_dir(active_shell->volume, inode, readdir_visitor, &context);
+    if (context.error != EXT2_OK) {
+        return syscall_error(context.error);
+    }
+    if (result != EXT2_OK && result != 1) {
+        return syscall_error(result);
+    }
+    return context.found ? 0 : 1;
 }
 
 static long syscall_rename(uint64_t old_path_address, uint64_t new_path_address) {
@@ -468,6 +587,10 @@ long wdos_syscall_dispatch(
             return syscall_ioctl(argument0, argument1, argument2);
         case WDOS_SYSCALL_RENAME:
             return syscall_rename(argument0, argument1);
+        case WDOS_SYSCALL_STAT:
+            return syscall_stat(argument0, argument1);
+        case WDOS_SYSCALL_READDIR:
+            return syscall_readdir(argument0, argument1, argument2);
         case WDOS_SYSCALL_EXIT:
             return 0;
         default:

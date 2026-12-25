@@ -163,11 +163,23 @@ int system(const char *command) {
 }
 
 int isatty(int fd) {
-    if (fd >= 0 && fd <= 2) {
-        return 1;
+    if (fd < 0 || fd > 2) {
+        errno = EBADF;
+        return 0;
     }
-    errno = EBADF;
-    return 0;
+    long result = raw_syscall(
+        WDOS_SYSCALL_IOCTL,
+        (long)fd,
+        WDOS_IOCTL_ISATTY,
+        0,
+        0,
+        0
+    );
+    if (result < 0) {
+        errno = (int)(-result);
+        return 0;
+    }
+    return result != 0;
 }
 
 static struct termios wdos_termios;

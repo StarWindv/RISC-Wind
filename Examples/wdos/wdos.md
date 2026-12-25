@@ -7,6 +7,8 @@
 > 虽然也许没那么真实,<br>
 > 但是起码可以让我们以一种很复古的方式把系统跑起来
 
+---
+
 ## 1. 目录结构
 
 | 路径                                        | 内容                                                                       |
@@ -35,14 +37,6 @@ wdos 使用两个独立提取的驱动库:
 - `Firmware/FileSystem/`: ext2 文件系统驱动, 见 [`ext2.md`](../../Firmware/FileSystem/ext2.md);
 - `Firmware/Disk/wind_disk.asm`: `TRAP DISK` 的阻塞式 C ABI 封装, 见 [`wind_disk.md`](../../Firmware/Disk/wind_disk.md).
 
-`build.py` 在 `.repos/M2-Planet`、`.repos/picolibc`、`.repos/QBE`、`.repos/lua` 与 `.repos/quickjs` 存在时还会构建 guest 工具链并打包进镜像:
-`/m2.img` (M2-Planet)、`/cproc.img` (CProc 前端)、`/qbe.img` (QBE 代码生成器)、
-`/lua.img` (由 `.repos/lua/onelua.c` 构建的 Lua 解释器)、`/lua_test.lua`、
-`/qjs.img` (由 `.repos/quickjs` 构建的 QuickJS 解释器)、`/qjs_test.js`、
-`/windasm.img`、`/windld.img`、`/m2_crt0.rwo`、`/libc-core.rwo`、`/m2.ld`、`/app.ld`、
-`/m2libc/` (已统一为 LF 换行)、`/examples/`、`/picolibc/` (`libc.a`、`libos-fallback.a`、
-wdos 平台对象 `wdos_picolibc.rwo`/`wdos_multi3.rwo`/`wdos_start.rwo`、
-`wdos_picolibc.ld` 以及 `/picolibc/include/` 头文件) 与 `/cproc/include/` 编译器内置头.
 
 ## 2. 磁盘布局与启动流程
 
@@ -318,19 +312,15 @@ M2libc. 需要 picolibc 时可以使用 `/cproc.img` + `/qbe.img` 的完整流�
 `build/emulator.exe`), 并已构建 LLVM 后端 (`Compiler/llvm/build/windllc-llvm.exe`),
 同时存在 CMake 构建的宿主工具 `build/wdos_mkimage.exe`, `build/wdos_put.exe`, `build/wdos_get.exe` 与 `build/wdos_resize.exe`.
 
-guest 工具链还需要:
 
-- `.repos/M2-Planet`: 用宿主 C 编译器 (`gcc`/`cc`/`clang`, 可用 `WIND_HOST_CC` 指定) 构建
-  `M2-Planet`, 再用它生成 guest `/m2.img`; 也可用 `WDOS_HOST_M2` 直接指定宿主 M2-Planet;
-- `.repos/picolibc`: 若 `.temp/picolibc-wind-build/libc.a` 不存在, `build.py` 会调用
-  Meson (`WIND_MESON` 或 `.temp/meson-venv`) 按 `cross-wind.txt` 配置重新编译; 可用
-  `WIND_PICOLIBC_BUILD` 指定构建目录;
-- `.repos/QBE`: `build.py` 会用 `clang` + `windllc-llvm` + `windasm` 交叉编译
-  `.repos/QBE/QBE` 与 `.repos/QBE/CProc`, 生成 guest `/qbe.img` 与 `/cproc.img`;
-- `.repos/lua`: `build.py` 会用同一套 Wind C 工具链编译 `.repos/lua/onelua.c`,
-  生成 guest `/lua.img` 并打包 `/lua_test.lua` 与 `/examples/hello.lua`;
-- `.repos/quickjs`: `build.py` 会用同一套 Wind C 工具链编译 QuickJS 解释器并生成 guest
-  `/qjs.img`, 同时打包 `/qjs_test.js` 与 `/examples/hello.js`.
+当初始化所有子模块后, 构建脚本会为客机镜像生成如下工具链:
+ - M2-Planet:C 编译器
+ - M2Libc   :C 编译器
+ - PicoLibc :C 库
+ - QBE  : 轻量寄存器式 C 后端
+ - CProc: QBE 配套前端
+ - LUA  : LUA 解释器
+ - QuickJS: QJS 解释器
 
 `build.py` 会自动查找上述工具, 也可用环境变量覆盖:
 `WIND_CLANG`, `WIND_LLVM_WINDLLC`, `WIND_WINDASM`, `WIND_WINDLD`, `WDOS_MKIMAGE`,
@@ -348,7 +338,7 @@ build/emulator.exe .temp/wdos/run/config.bin --disk .temp/wdos/run/ssd.img
   `bootloader.img`、`keyboard_firmware.img` 与 `run/{config.bin,ssd.img}`;
 - `--volume-blocks N`: ext2 卷大小 (4096 字节块数, 默认 16384 即 64 MiB, 足以容纳工具链与 QuickJS 等完整镜像);
 - `--memory-size N`: guest 内存大小 (字节, 支持 `0x` 前缀, 默认 `0x4000000` 即 64 MiB);
-- `--skip-toolchain`: 跳过 M2-Planet/picolibc/CProc/QBE/Lua/QuickJS 等 guest 工具链镜像的构建与打包;
+- `--skip-toolchain`: 跳过 guest 工具链镜像的构建与打包;
 - `--run`: 构建完成后直接启动模拟器.
 
 ### 宿主工具
@@ -367,16 +357,9 @@ build/wdos_put.exe .temp/out/ssd.img .temp/wdos/hello.img /again.img
 build/wdos_get.exe .temp/out/ssd.img / .temp/extracted
 build/wdos_get.exe .temp/out/ssd.img /work/note.txt .temp/note.txt
 
-# 原地扩大已有 SSD 镜像内的 ext2 卷 (保留全部文件与 config.bin, 无需重建镜像)
+# 原地扩大已有 SSD 镜像内的 ext2 卷
 build/wdos_resize.exe .temp/out/ssd.img 16384
 ```
-
-`wdos_get` 以只读方式打开 SSD 镜像, 不会修改镜像; 提取目录时会在 host 端创建对应目录并递归输出所有文件.
-`wdos_put`/`wdos_mkimage` 写入文件失败时会删除创建到一半的目标文件并报告 ext2 错误码
-(例如 `(-7)` 表示卷空间不足), 不会留下截断的程序镜像.
-`wdos_resize` 在模拟器未使用该镜像时原地增长 ext2 卷: 它扩展 SSD 文件与元数据, 更新超级块、
-块组描述符、块位图、inode 表和稀疏超级块备份, 不移动已有文件, 也不修改 `config.bin`;
-目前只支持扩大卷 (不能缩小), 目标大小不能超过卷原有 GDT 预留可容纳的块组范围.
 
 `wdos_mkimage` 的 `--volume-blocks` 必须与镜像中 ext2 卷自身的块数独立配置:
 镜像只负责把 DOS 镜像放在块 0, 卷起始块由镜像实际占用块数自动决定, wdos 运行时同样通过读取
@@ -384,22 +367,7 @@ build/wdos_resize.exe .temp/out/ssd.img 16384
 
 ## 6. 测试
 
-`Examples/wdos/tests/wdos_test.cmake` 注册为 CTest 用例 `wdos_test`, 会:
-
-1. 调用 `build.py` 构建 wdos、示例程序、guest 工具链与 SSD 镜像;
-2. 调用 `wdos_put` 追加程序;
-3. 以 `session1.txt` 与 `session2.txt` 作为键盘输入运行两次模拟器, 验证:
-   目录/文件/重定向/复制/移动/删除、程序加载运行与返回值/异常报告、跨进程磁盘持久化、
-   `format` 与 `fsck`;
-4. 若镜像包含 guest 工具链, 再以 `session3.txt` 运行一次模拟器, 验证 wdos 内的
-   `/pico_hello.img` (picolibc)、`/m2.img` 版本、M2 编译 `examples/tiny.c` → `windasm` →
-   `windld` → 运行并检查退出码, 以及 `cproc.img` → `qbe.img` → `windasm` → `windld` →
-   运行 `/examples/hello.c` 的完整 picolibc 编译流程和镜像中示例源码内容;
-5. 若镜像包含 `/lua.img`, 再以 `session_lua.txt` 运行一次模拟器, 验证 `/lua_test.lua`
-   中的 Lua 标准库、浮点/软浮点、协程、`io`、`os` 与 `require` 测试以及 `-e` 与脚本运行;
-6. 若镜像包含 `/qjs.img`, 再以 `session_quickjs.txt` 运行一次模拟器, 验证 `/qjs_test.js`
-   中的 QuickJS 语法、闭包、类继承、正则、日期、Map/Set、TypedArray、Proxy、生成器、
-   异常与 Promise 测试以及 `-e` 与 `/examples/hello.js` 脚本运行.
+`Examples/wdos/tests/wdos_test.cmake` 注册为 CTest 用例 `wdos_test`, 会进行基础的可用性检测
 
 ```powershell
 ctest --test-dir build -R wdos_test --output-on-failure
@@ -407,21 +375,17 @@ ctest --test-dir build -R wdos_test --output-on-failure
 
 ## 7. 当前限制
 
-- 单任务, 不支持进程隔离; 已提供基础文件/内存/终端 syscall (`exit`/`open`/`read`/`write`/`close`/
-  `lseek`/`brk`/`unlink`/`ftruncate`/`ioctl`/`rename`, 见 `include/wdos_abi.h`), 没有目录、`fstat`、
-  `fork`/`exec` 等接口; 程序以 Supervisor 态运行, 可直接访问 MMIO; 提示符输入使用 `TRAP WAIT` 等待键盘中断,
-  空闲时不持续消耗 CPU 指令步数;
+- 单任务, 不支持进程隔离; 
+- 没有 `mkdir`/`rmdir`/`fstat`、`fork`/`exec` 等接口;
+- 程序以 Supervisor 态运行, 可直接访问 MMIO;
 - 不支持把程序输出重定向到文件, 因为还没有正经的shell
-- 程序装载后不检查段权限的 USER 标志, 也不切换特权级; 程序返回前不会自动恢复寄存器的
-  全部调用者保存状态 (由 `app_crt0.asm` / `wdos_start.asm` 约定只依赖 C ABI);
+- 程序装载后不检查段权限的 USER 标志, 也不切换特权级;
+- 程序返回前不会自动恢复寄存器的全部调用者保存状态;
 - 每个程序最多同时打开 16 个文件; 交互式 stdin 按行读取, 单行长度受内核输入缓冲限制;
 - M2-Planet 与 Wind C ABI 的调用约定不同, M2 生成的目标文件不能直接链接 picolibc;
-  wdos 内用 `/m2.img` 编译请使用 M2libc, 使用 picolibc 时请通过 `/cproc.img` + `/qbe.img` 流程或在宿主上构建;
-- picolibc 的 `fstat` 返回 `EBADF`; 仅提供 `open`/`read`/`write`/`close`/`lseek`/`unlink`/
-  `brk`/`ftruncate`/`ioctl` (终端 `termios` 与 `TIOCGWINSZ`) 及 stdio/heap 支持;
+  wdos 内用 m2 编译请使用 M2libc, 使用 picolibc 时请通过 cproc + qbe 流程或在宿主上构建;
 - `fsck` 的检查位图默认支持最大 4 GiB 卷 (`EXT2_CHECK_MAX_BLOCKS = 1 MiB` 块);
 - 卷上没有空闲块/inode 时的所有写操作会返回 "no space left on device"; 卷大小由
   `wdos_mkimage --volume-blocks` 在制作镜像时决定;
-- 终端输出不解析光标控制序列, 但会原样转发 ANSI 序列 (`cls` / Ctrl+L 发送清屏序列);
+- 终端输出不解析光标控制序列, 但会原样转发 ANSI 序列;
 - 文件时间戳未实现 (inode 时间字段保持 0).
-

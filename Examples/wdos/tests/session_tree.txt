@@ -1,0 +1,33 @@
+mkdir -p /tree_test/sub/deep
+mkdir -p /tree_test/chain/one/two/three
+mkdir -p /tree_test/emptydir
+echo hello > /tree_test/a.txt
+echo world > /tree_test/sub/b.log
+echo hidden > /tree_test/.hidden
+echo deep > /tree_test/sub/deep/c.c
+echo leaf > /tree_test/chain/one/two/three/leaf.txt
+run /tree.img /tree_test
+run /tree.img -n /tree_test
+run /tree.img -a -n /tree_test
+run /tree.img -d -n /tree_test
+run /tree.img -L 1 -n /tree_test
+run /tree.img -f -n /tree_test
+run /tree.img -s -n /tree_test
+run /tree.img -h -n /tree_test
+run /tree.img -F -n /tree_test
+run /tree.img -P "*.txt" -n /tree_test
+run /tree.img --prune -P "*.txt" -n /tree_test
+run /tree.img -I "*.log" -n /tree_test
+run /tree.img --dirsfirst -n /tree_test
+run /tree.img --condense -n /tree_test
+run /tree.img --du -n /tree_test
+run /tree.img --noreport -n /tree_test
+run /tree.img --charset=ASCII -n /tree_test
+run /tree.img --version
+run /tree.img --help
+run /tree.img /tree_test > /tree_out.txt
+cat /tree_out.txt
+run /tree.img -n /tree_test
+rm -r /tree_test
+rm /tree_out.txt
+exit
