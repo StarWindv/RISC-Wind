@@ -9,25 +9,25 @@
 
 ## 1. 目录结构
 
-| 路径                                        | 内容                                                        |
-|---------------------------------------------|-------------------------------------------------------------|
-| `Examples/wdos/wdos.ld`                     | wdos 内核链接脚本                                           |
-| `Examples/wdos/app.ld`                      | wdos 可执行程序的链接脚本                                   |
-| `Examples/wdos/m2.ld`                       | 链接 M2libc 的 M2-Planet 程序链接脚本                       |
-| `Examples/wdos/build.py`                    | 一键构建内核、示例程序、guest 工具链与固件并打包 SSD 镜像   |
-| `Examples/wdos/kernel/`                     | 内核 C 源码 (Shell、命令、控制台、程序加载器、磁盘对接等)   |
-| `Examples/wdos/runtime/wdos_runtime.asm`    | trap 向量入口、程序切换辅助、trap/CSR 包装                  |
-| `Examples/wdos/runtime/app_crt0.asm`        | 普通 C 程序启动桩 (`_start`)                                |
-| `Examples/wdos/runtime/m2_crt0.asm`         | 不依赖 M2libc 的 M2 程序最小启动桩                          |
-| `Examples/wdos/runtime/program_syscall.asm` | 普通 C 程序的 `wdos_syscall` 包装                           |
-| `Examples/wdos/libc/`                       | picolibc 的 wdos 平台层、启动与链接脚本                     |
-| `Examples/wdos/include/wdos_abi.h`          | 程序侧 syscall ABI 常量与约定                               |
-| `Examples/wdos/include/cproc/`              | CProc 内置标准头 (`stdarg.h`/`stddef.h`/`float.h` 等)       |
-| `Examples/wdos/lua/`                        | Lua 解释器链接脚本 (`lua.ld`) 与镜像内测试脚本              |
-| `Examples/wdos/examples/`                   | 镜像内示例源码 (`hello.c`, `tiny.c`, `hello.lua`)           |
-| `Examples/wdos/programs/`                   | 示例程序 (`hello.c`, `status.c`, `fault.c`)                 |
+| 路径                                        | 内容                                                                       |
+|---------------------------------------------|----------------------------------------------------------------------------|
+| `Examples/wdos/wdos.ld`                     | wdos 内核链接脚本                                                          |
+| `Examples/wdos/app.ld`                      | wdos 普通 C 程序默认链接脚本                                               |
+| `Examples/wdos/m2.ld`                       | 链接 M2libc 的 M2-Planet 程序默认链接脚本                                  |
+| `Examples/wdos/build.py`                    | 一键构建内核、示例程序、guest 工具链与固件并打包 SSD 镜像                  |
+| `Examples/wdos/kernel/`                     | 内核 C 源码 (Shell、命令、控制台、程序加载器、磁盘对接等)                  |
+| `Examples/wdos/runtime/wdos_runtime.asm`    | trap 向量入口、程序切换辅助、trap/CSR 包装                                 |
+| `Examples/wdos/runtime/app_crt0.asm`        | 普通 C 程序启动桩 (`_start`)                                               |
+| `Examples/wdos/runtime/m2_crt0.asm`         | 不依赖 M2libc 的 M2 程序最小启动桩                                         |
+| `Examples/wdos/runtime/program_syscall.asm` | 普通 C 程序的 `wdos_syscall` 包装                                          |
+| `Examples/wdos/libc/`                       | picolibc 的 wdos 平台层、启动与默认链接脚本                                |
+| `Examples/wdos/include/wdos_abi.h`          | 程序侧 syscall ABI 常量与约定                                              |
+| `Examples/wdos/include/cproc/`              | CProc 内置标准头 (`stdarg.h`/`stddef.h`/`float.h` 等)                      |
+| `Examples/wdos/lua/`                        | 镜像内 Lua 测试脚本                                                        |
+| `Examples/wdos/examples/`                   | 镜像内示例源码 (`hello.c`, `tiny.c`, `hello.lua`)                          |
+| `Examples/wdos/programs/`                   | 示例程序 (`hello.c`, `status.c`, `fault.c`)                                |
 | `Examples/wdos/tools/`                      | 宿主工具 `wdos_mkimage`, `wdos_put`, `wdos_get` 与 `wdos_resize` 的 C 源码 |
-| `Examples/wdos/tests/`                      | 集成测试脚本 (`wdos_test.cmake` 与三份会话输入)             |
+| `Examples/wdos/tests/`                      | 集成测试脚本 (`wdos_test.cmake` 与三份会话输入)                            |
 
 wdos 使用两个独立提取的驱动库:
 
@@ -67,7 +67,9 @@ wdos 启动后:
 | 程序栈     | 内存顶端 (保留 `0x100000`), 向下增长       |
 
 默认 `memory_size` 为 64 MiB (`0x4000000`), 程序堆从装载结束地址开始, 由 `brk` syscall 分配,
-上限为 `memory_size - 0x100000`.
+上限为 `memory_size - 0x100000`. 默认程序链接脚本 (`app.ld`、`m2.ld`、`wdos_picolibc.ld`) 统一把
+`.text` 放在 `0x600000`、`.data`/`.rodata` 放在 `0x1000000`、`.bss` 放在 `0x1200000`,
+为代码预留 10 MiB、为数据预留 2 MiB 空间; 大多数程序无需自定义链接脚本.
 
 ## 3. Shell 与交互
 
@@ -238,7 +240,7 @@ wdos:/> run /hello.img x y
 `build.py` 在存在 `.repos/lua` 时会把 `onelua.c` 按通用 ISO C 配置编译为 `/lua.img`:
 不定义 `LUA_USE_POSIX`/`LUA_USE_LINUX` (wdos 没有进程、动态库和 POSIX 终端接口),
 使用 `-DLUA_USE_JUMPTABLE=0` 关闭 computed goto (Wind LLVM 后端不支持 `indirectbr` 与
-`blockaddr`), 并通过 `Examples/wdos/lua/lua.ld` 将代码/数据/BSS 放到更大的 wdos 程序装载区内.
+`blockaddr`), 并直接使用默认的 `Examples/wdos/libc/wdos_picolibc.ld` 链接.
 Lua 依赖的软浮点、数学函数、stdio、时间与临时文件接口由 picolibc 和 wdos 平台层提供;
 `os.rename` 使用 wdos 新增的 `rename` syscall, `getentropy`/`clock` 由 wdos 平台层实现.
 

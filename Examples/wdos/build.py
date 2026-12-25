@@ -556,18 +556,12 @@ class Builder:
         self._picolibc_platform_objects = objects
         return objects
 
-    def link_picolibc_image(
-        self,
-        image: Path,
-        objects: list[Path],
-        linker_script: Path | None = None,
-    ) -> None:
+    def link_picolibc_image(self, image: Path, objects: list[Path]) -> None:
         build = self.ensure_picolibc_build()
         platform = self.build_picolibc_platform()
-        script = linker_script if linker_script is not None else LIBC_DIR / "wdos_picolibc.ld"
         run([
             self.windld,
-            "-T", str(script),
+            "-T", str(LIBC_DIR / "wdos_picolibc.ld"),
             "-o", str(image),
             "-e", "_start",
             *[str(item) for item in objects],
@@ -704,7 +698,7 @@ class Builder:
             extra_flags=["-DLUA_USE_JUMPTABLE=0"],
         )
         image = self.out_dir / "lua.img"
-        self.link_picolibc_image(image, [output], linker_script=LUA_PORT_DIR / "lua.ld")
+        self.link_picolibc_image(image, [output])
         return image
 
     def stage_text(self, source: Path, dos_path: str) -> tuple[Path, str]:
