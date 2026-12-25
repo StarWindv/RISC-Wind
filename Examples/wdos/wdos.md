@@ -265,14 +265,7 @@ wdos:/> run /lua.img /lua_test.lua
 
 `build.py` 在存在 `.repos/quickjs` 时会把 QuickJS 独立解释器 `qjs` 编译为 `/qjs.img`,
 并把 `Examples/wdos/quickjs/qjs_test.js` 与 `Examples/wdos/examples/hello.js` 打包为
-`/qjs_test.js` 与 `/examples/hello.js`. `.repos/quickjs` 本身保持不修改, `build.py` 在
-`<out>/obj/quickjs-src/quickjs.c` 生成一份仅做两处兼容改动的小副本 (为 Wind C 库启用时区回退
-分支, 并在关闭 `CONFIG_ATOMICS` 时跳过 `js_atomics_free_waiters`). 编译时使用
-`-D__EMSCRIPTEN__` 关闭 computed goto (Wind LLVM 后端不支持 `indirectbr`) 并禁用
-`CONFIG_ATOMICS`; `Examples/wdos/quickjs/wdos_quickjs_compat.c` 配合 `pthread.h`/`stdatomic.h`
-桩头文件为 `quickjs-libc` 的进程/线程/动态库/POSIX 文件系统接口提供错误桩 (返回 `ENOSYS`
-等, 不伪装成功). QuickJS 代码段约 10 MiB, 会覆盖默认链接脚本的 `.data` 地址, 因此使用
-`Examples/wdos/quickjs/qjs.ld` 链接.
+`/qjs_test.js` 与 `/examples/hello.js`.
 
 ```text
 wdos:/> run /qjs.img -e "print(1 + 2)"
@@ -293,7 +286,9 @@ wdos:/> run /qjs.img /qjs_test.js
 ### picolibc (Wind C ABI) 程序
 
 `/pico_hello.img` 是链接 picolibc 的 Wind C ABI 示例 (由 `build.py` 在宿主上编译,
-源码为 `Examples/wdos/examples/hello.c`). 镜像的 `/picolibc/` 中打包了完整 `libc.a`、
+源码为 `Examples/wdos/examples/hello.c`).
+
+镜像的 `/picolibc/` 中打包了完整 `libc.a`、
 `libos-fallback.a`、wdos 平台对象 (`wdos_picolibc.rwo` 提供 syscall、stdio 流、fopen/fdopen/fclose/fflush
 与退出时全流刷新及 `brk`, `wdos_multi3.rwo` 提供 Wind 后端缺少的 `__multi3`,
 `wdos_start.rwo` 提供 `_start`)、
@@ -303,6 +298,7 @@ clang 生成 LLVM IR → `windllc-llvm` 生成 WindAssembly → `windasm` 汇编
 
 picolibc 程序的 `main(argc, argv)` 由 `wdos_start.asm` 经 `wdos_program_start` 调用,
 支持 `printf`/`fopen`/`fread`/`fwrite`/`malloc` 等标准功能, 文件通过 wdos syscall 读写.
+
 `wdos_picolibc.c` 实现了 `brk`/`sbrk` (堆通过 wdos `brk` syscall 动态增长, 上限为
 `memory_size - 0x100000`), 以及 `isatty`、`tcgetattr`/`tcsetattr`、
 `ioctl(TIOCGWINSZ)`、`ftruncate`、`gettimeofday` 等终端与文件接口; 因此
@@ -415,7 +411,7 @@ ctest --test-dir build -R wdos_test --output-on-failure
   `lseek`/`brk`/`unlink`/`ftruncate`/`ioctl`/`rename`, 见 `include/wdos_abi.h`), 没有目录、`fstat`、
   `fork`/`exec` 等接口; 程序以 Supervisor 态运行, 可直接访问 MMIO; 提示符输入使用 `TRAP WAIT` 等待键盘中断,
   空闲时不持续消耗 CPU 指令步数;
-- 不支持把程序输出重定向到文件 (重定向仅作用于 Shell 命令自身的输出);
+- 不支持把程序输出重定向到文件, 因为还没有正经的shell
 - 程序装载后不检查段权限的 USER 标志, 也不切换特权级; 程序返回前不会自动恢复寄存器的
   全部调用者保存状态 (由 `app_crt0.asm` / `wdos_start.asm` 约定只依赖 C ABI);
 - 每个程序最多同时打开 16 个文件; 交互式 stdin 按行读取, 单行长度受内核输入缓冲限制;

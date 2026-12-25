@@ -241,37 +241,6 @@ def normalize_lines(data: bytes) -> bytes:
     return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
 
 
-def patch_quickjs_source(source: Path, target: Path) -> None:
-    """Create the small wdos-adjusted copy of QuickJS's quickjs.c.
-
-    The upstream tree under .repos/quickjs is left untouched: the timezone
-    fallback is enabled for the Wind C library, and the atomics waiter cleanup
-    call is compiled out together with CONFIG_ATOMICS.
-    """
-    data = normalize_lines(source.read_bytes())
-    replacements = [
-        (
-            b"    js_atomics_free_waiters(rt);\n",
-            b"#ifdef CONFIG_ATOMICS\n"
-            b"    js_atomics_free_waiters(rt);\n"
-            b"#endif\n",
-        ),
-        (
-            b"#if defined(_WIN32)\n    {\n        struct tm *tm;\n",
-            b"#if defined(_WIN32) || defined(__wind__)\n"
-            b"    {\n        struct tm *tm;\n",
-        ),
-    ]
-    for old, new in replacements:
-        if old not in data:
-            raise SystemExit(
-                f"wdos build: unexpected QuickJS source layout in {source}"
-            )
-        data = data.replace(old, new, 1)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
-
-
 class Builder:
     def __init__(self, out_dir: Path, volume_blocks: int, memory_size: int) -> None:
         self.out_dir = out_dir
@@ -749,7 +718,6 @@ class Builder:
             "quickjs.c",
             "quickjs-libc.c",
             "qjs.c",
-            "repl.c",
             "cutils.c",
             "dtoa.c",
             "libregexp.c",
@@ -764,30 +732,49 @@ class Builder:
             if version_file.exists()
             else "2026-06-04"
         )
-        patched_source = self.obj_dir / "quickjs-src" / "quickjs.c"
-        patch_quickjs_source(QUICKJS_DIR / "quickjs.c", patched_source)
-        flags = [
+        preinclude = QUICKJS_PORT_DIR / "wind_quickjs_preinclude.h"
+        if not preinclude.exists():
+            raise SystemExit("wdos build: Examples/wdos/quickjs/wind_quickjs_preinclude.h is missing")
+        # QuickJS's repl.c is a qjsc-generated file and is not checked into
+        # upstream. Prefer a generated repl.c if the user built one, otherwise
+        # use our tracked overlay generated from the same repl.js.
+        repl_source = QUICKJS_DIR / "repl.c"
+        if not repl_source.exists():
+            repl_source = QUICKJS_PORT_DIR / "qjs_repl.c"
+        if not repl_source.exists():
+            raise SystemExit(
+                "wdos build: QuickJS repl.c is missing and Examples/wdos/quickjs/qjs_repl.c is unavailable"
+            )
+        base_flags = [
             "-I", str(QUICKJS_DIR),
             "-I", str(QUICKJS_PORT_DIR),
             "-D_GNU_SOURCE",
             f'-DCONFIG_VERSION="{version}"',
             "-D__EMSCRIPTEN__",
         ]
+        # Select QuickJS's portable timezone fallback branch: wdos picolibc's
+        # struct tm has no tm_gmtoff. The forced header supplies the _msize()
+        # stub used by that branch so no upstream source edit is needed.
+        quickjs_flags = [
+            *base_flags,
+            "-D_WIN32",
+            "-include", str(preinclude),
+        ]
         sources = [
-            ("qjs_quickjs", patched_source),
-            ("qjs_quickjs-libc", QUICKJS_DIR / "quickjs-libc.c"),
-            ("qjs_cutils", QUICKJS_DIR / "cutils.c"),
-            ("qjs_dtoa", QUICKJS_DIR / "dtoa.c"),
-            ("qjs_libregexp", QUICKJS_DIR / "libregexp.c"),
-            ("qjs_libunicode", QUICKJS_DIR / "libunicode.c"),
-            ("qjs_qjs", QUICKJS_DIR / "qjs.c"),
-            ("qjs_repl", QUICKJS_DIR / "repl.c"),
-            ("qjs_compat", QUICKJS_PORT_DIR / "wdos_quickjs_compat.c"),
+            ("qjs_quickjs", QUICKJS_DIR / "quickjs.c", quickjs_flags),
+            ("qjs_quickjs-libc", QUICKJS_DIR / "quickjs-libc.c", base_flags),
+            ("qjs_cutils", QUICKJS_DIR / "cutils.c", base_flags),
+            ("qjs_dtoa", QUICKJS_DIR / "dtoa.c", base_flags),
+            ("qjs_libregexp", QUICKJS_DIR / "libregexp.c", base_flags),
+            ("qjs_libunicode", QUICKJS_DIR / "libunicode.c", base_flags),
+            ("qjs_qjs", QUICKJS_DIR / "qjs.c", base_flags),
+            ("qjs_repl", repl_source, base_flags),
+            ("qjs_compat", QUICKJS_PORT_DIR / "wdos_quickjs_compat.c", base_flags),
         ]
         objects: list[Path] = []
-        for name, source in sources:
+        for name, source, extra_flags in sources:
             output = self.toolchain_dir / f"{name}.rwo"
-            self.compile_wind_c(source, output, flags)
+            self.compile_wind_c(source, output, extra_flags)
             objects.append(output)
         image = self.out_dir / "qjs.img"
         self.link_picolibc_image(
