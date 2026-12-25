@@ -21,6 +21,7 @@
 #define WDOS_SYSCALL_UNLINK 7
 #define WDOS_SYSCALL_FTRUNCATE 8
 #define WDOS_SYSCALL_IOCTL 9
+#define WDOS_SYSCALL_RENAME 10
 
 // Terminal ioctl requests (WDOS_SYSCALL_IOCTL: arg0 = fd, arg1 = request,
 // arg2 = request-specific scalar or packed mode value).

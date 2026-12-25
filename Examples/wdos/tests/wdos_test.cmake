@@ -90,6 +90,18 @@ if(EXISTS "${WORKDIR}/m2.img")
     require_text("${SESSION3_OUTPUT}" "int main(int argc, char** argv)" "session3 staged source")
 endif()
 
+if(EXISTS "${WORKDIR}/lua.img")
+    run_wdos_session("${SOURCEDIR}/Examples/wdos/tests/session_lua.txt" 12000000000 SESSION_LUA_OUTPUT)
+
+    require_text("${SESSION_LUA_OUTPUT}" "LUA_TESTS_DONE" "session lua tests")
+    require_text("${SESSION_LUA_OUTPUT}" "hello from Lua on wdos!" "session lua example")
+    require_text("${SESSION_LUA_OUTPUT}" "42" "session lua -e")
+    string(FIND "${SESSION_LUA_OUTPUT}" "FAIL " LUA_FAIL_POSITION)
+    if(NOT LUA_FAIL_POSITION EQUAL -1)
+        message(FATAL_ERROR "session lua tests reported failures:\n--- output ---\n${SESSION_LUA_OUTPUT}")
+    endif()
+endif()
+
 run_wdos_session("${SOURCEDIR}/Examples/wdos/tests/session2.txt" 800000000 SESSION2_OUTPUT)
 
 require_text("${SESSION2_OUTPUT}" "[WDOS] mounted ext2 volume 'wdos'" "session2 mounted")

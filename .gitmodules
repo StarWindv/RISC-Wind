@@ -10,3 +10,6 @@
 [submodule ".repos/picolibc"]
 	path = .repos/picolibc
 	url = https://github.com/StarWindv/picolibc-wind
+[submodule ".repos/lua"]
+	path = .repos/lua
+	url = https://github.com/lua/lua

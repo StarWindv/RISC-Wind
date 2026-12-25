@@ -1,0 +1,4 @@
+run /lua.img /lua_test.lua
+run /lua.img /examples/hello.lua
+run /lua.img -e "print(6 * 7)"
+exit

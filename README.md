@@ -60,7 +60,7 @@ ISA、指令编码与系统机制的精确定义见 [`arch-guide.md`](arch-guide
 - **Supervisor / User 两级特权**: 支持 CSR、异常向量表、`ERET`、定时器/磁盘/软件/键盘中断. 
 - **MMIO 外设**: 终端、时钟、MMU 配置设备、中断控制器、带可替换 Wind MCU 固件的键盘控制器; MMIO 基址可由配置调整. 
 - **完整工具链**: 汇编 → 可重定位目标 → 链接 → 镜像 → BootLoader/模拟器. 
-- **文件系统与磁盘操作系统**: 独立的 ext2 驱动与交互式 `wdos` (文件/目录管理、Shell 重定向与历史, 可直接加载运行磁盘上的 `RWINDIMG` 程序; 镜像内含 M2-Planet、CProc + QBE 编译器、guest `windasm`/`windld` 与 picolibc 头文件/库, 支持在 DOS 内直接编译并运行 C 程序). 
+- **文件系统与磁盘操作系统**: 独立的 ext2 驱动与交互式 `wdos` (文件/目录管理、Shell 重定向与历史, 可直接加载运行磁盘上的 `RWINDIMG` 程序; 镜像内含 M2-Planet、CProc + QBE 编译器、Lua 解释器、guest `windasm`/`windld` 与 picolibc 头文件/库, 支持在 DOS 内直接编译并运行 C 程序与运行 Lua 脚本). 
 - **C 语言支持**: LLVM 18 后端将优化后的 LLVM IR 生成 WindAssembly, 支持标量整数/指针、控制流、函数调用、递归、结构体/数组和全局数据; 另提供 CProc + QBE Wind 后端, 可直接在 wdos 内编译链接 picolibc 程序. 
 
 ## 仓库结构
@@ -75,7 +75,7 @@ ISA、指令编码与系统机制的精确定义见 [`arch-guide.md`](arch-guide
 | `Image/`         | `RWINDIMG`/`RWINDOBJ` 格式定义与镜像文件读取                                                                                                                                            |
 | `Firmware/`      | 固件与驱动: `BootLoader/` (汇编版 BootLoader 及测试)、`Keyboard/` (键盘控制器固件与 `wind_kbd.asm`)、`FileSystem/` (独立 ext2 驱动与测试)、`Disk/` (`TRAP DISK` 驱动库 `wind_disk.asm`) |
 | `Lib/`           | 通用汇编库 `wind_macros.asm` 与终端 I/O 库 `wind_io.asm`                                                                                                                                |
-| `Examples/`      | 示例 (`fib30.asm`、`fib30.c`、`io_demo.c`、`kbd_demo.asm`、`kbd_echo.c`) 与磁盘操作系统 `wdos/` (内核、示例程序、guest 工具链与 picolibc 平台层、宿主打包工具、测试)                    |
+| `Examples/`      | 示例 (`fib30.asm`、`fib30.c`、`io_demo.c`、`kbd_demo.asm`、`kbd_echo.c`) 与磁盘操作系统 `wdos/` (内核、示例程序、guest 工具链与 Lua 移植、picolibc 平台层、宿主打包工具、测试)          |
 | `Compiler/`      | C ABI 文档与旧栈机式后端 `windllc`                                                                                                                                                      |
 | `Compiler/llvm/` | LLVM 18 out-of-tree 目标后端 `windllc-llvm`                                                                                                                                             |
 | `arch-guide.md`  | 权威架构与指令集文档                                                                                                                                                                    |
@@ -403,7 +403,8 @@ Wind 目标 (位于 `.repos/QBE/CProc/`, 含内置预处理器). `Examples/wdos/
 CProc 前端与 QBE 交叉编译为 wdos 镜像内的 `/cproc.img` 与 `/qbe.img`, 并配合
 `/picolibc/include`、`/cproc/include`、`/windasm.img`、`/windld.img` 在 wdos 内直接完成
 C 源文件 → QBE IR → WindAssembly → `.rwo` → picolibc 可执行镜像的流程;
-详见 [`Examples/wdos/wdos.md`](Examples/wdos/wdos.md). 
+`.repos/lua` 存在时 `build.py` 还会用同一套 Wind C 工具链编译 `onelua.c` 生成 `/lua.img`
+(Lua 5.5 解释器); 详见 [`Examples/wdos/wdos.md`](Examples/wdos/wdos.md). 
 
 ### 多文件与链接
 

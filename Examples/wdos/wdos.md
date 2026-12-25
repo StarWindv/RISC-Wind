@@ -23,7 +23,8 @@
 | `Examples/wdos/libc/`                       | picolibc 的 wdos 平台层、启动与链接脚本                     |
 | `Examples/wdos/include/wdos_abi.h`          | 程序侧 syscall ABI 常量与约定                               |
 | `Examples/wdos/include/cproc/`              | CProc 内置标准头 (`stdarg.h`/`stddef.h`/`float.h` 等)       |
-| `Examples/wdos/examples/`                   | 镜像内示例源码 (`hello.c`, `tiny.c`)                        |
+| `Examples/wdos/lua/`                        | Lua 解释器链接脚本 (`lua.ld`) 与镜像内测试脚本              |
+| `Examples/wdos/examples/`                   | 镜像内示例源码 (`hello.c`, `tiny.c`, `hello.lua`)           |
 | `Examples/wdos/programs/`                   | 示例程序 (`hello.c`, `status.c`, `fault.c`)                 |
 | `Examples/wdos/tools/`                      | 宿主工具 `wdos_mkimage`, `wdos_put` 与 `wdos_get` 的 C 源码 |
 | `Examples/wdos/tests/`                      | 集成测试脚本 (`wdos_test.cmake` 与三份会话输入)             |
@@ -33,8 +34,9 @@ wdos 使用两个独立提取的驱动库:
 - `Firmware/FileSystem/`: ext2 文件系统驱动, 见 [`ext2.md`](../../Firmware/FileSystem/ext2.md);
 - `Firmware/Disk/wind_disk.asm`: `TRAP DISK` 的阻塞式 C ABI 封装, 见 [`wind_disk.md`](../../Firmware/Disk/wind_disk.md).
 
-`build.py` 在 `.repos/M2-Planet`、`.repos/picolibc` 与 `.repos/QBE` 存在时还会构建 guest 工具链并打包进镜像:
+`build.py` 在 `.repos/M2-Planet`、`.repos/picolibc`、`.repos/QBE` 与 `.repos/lua` 存在时还会构建 guest 工具链并打包进镜像:
 `/m2.img` (M2-Planet)、`/cproc.img` (CProc 前端)、`/qbe.img` (QBE 代码生成器)、
+`/lua.img` (由 `.repos/lua/onelua.c` 构建的 Lua 解释器)、`/lua_test.lua`、
 `/windasm.img`、`/windld.img`、`/m2_crt0.rwo`、`/libc-core.rwo`、`/m2.ld`、`/app.ld`、
 `/m2libc/` (已统一为 LF 换行)、`/examples/`、`/picolibc/` (`libc.a`、`libos-fallback.a`、
 wdos 平台对象 `wdos_picolibc.rwo`/`wdos_multi3.rwo`/`wdos_start.rwo`、
@@ -129,18 +131,19 @@ wdos 程序是普通的 `RWINDIMG` 镜像, 与其它 Wind 程序相同, 但约�
 - trap 处理会保存/恢复除 `NR1` 外的寄存器, `LR` 和 `TPR` 在返回时保持不变,
   因此 C 代码可直接以普通函数调用形式使用;
 
-| 调用号 | 名称        | 说明                                            |
-|--------|-------------|-------------------------------------------------|
-| 0      | `exit`      | 结束程序, 参数 0 为退出状态                     |
-| 1      | `open`      | 打开/创建文件 (`WDOS_O_*` 标志)                 |
-| 2      | `read`      | 读文件或 stdin (fd 0)                           |
-| 3      | `write`     | 写文件或 stdout/stderr (fd 1/2)                 |
-| 4      | `close`     | 关闭文件                                        |
-| 5      | `lseek`     | 设置文件偏移                                    |
-| 6      | `brk`       | 查询或调整程序堆顶                              |
-| 7      | `unlink`    | 删除文件                                        |
-| 8      | `ftruncate` | 修改已打开文件的长度 (`arg0`=fd, `arg1`=新长度) |
-| 9      | `ioctl`     | 终端控制 (`arg0`=fd, `arg1`=请求, `arg2`=参数)  |
+| 调用号 | 名称        | 说明                                                   |
+|--------|-------------|--------------------------------------------------------|
+| 0      | `exit`      | 结束程序, 参数 0 为退出状态                            |
+| 1      | `open`      | 打开/创建文件 (`WDOS_O_*` 标志)                        |
+| 2      | `read`      | 读文件或 stdin (fd 0)                                  |
+| 3      | `write`     | 写文件或 stdout/stderr (fd 1/2)                        |
+| 4      | `close`     | 关闭文件                                               |
+| 5      | `lseek`     | 设置文件偏移                                           |
+| 6      | `brk`       | 查询或调整程序堆顶                                     |
+| 7      | `unlink`    | 删除文件                                               |
+| 8      | `ftruncate` | 修改已打开文件的长度 (`arg0`=fd, `arg1`=新长度)        |
+| 9      | `ioctl`     | 终端控制 (`arg0`=fd, `arg1`=请求, `arg2`=参数)         |
+| 10     | `rename`    | 重命名/移动文件或目录 (`arg0`=oldpath, `arg1`=newpath) |
 
 终端 `ioctl` 请求与打包格式定义在 `include/wdos_abi.h`: `GET_TERMIOS` 返回和
 `SET_TERMIOS` 接受 `flags | (VMIN << 8) | (VTIME << 16)`, 其中 `flags` 包含
@@ -230,6 +233,30 @@ wdos:/> run /hello.img x y
 - 需要额外头文件目录时可在 `cproc.img` 命令行加 `-I <dir>`;
 - 该流程生成与宿主 Wind C 工具链相同 ABI 的 picolibc 程序, 可与 `/pico_hello.img` 等镜像互操作.
 
+### 运行 Lua (`.repos/lua`)
+
+`build.py` 在存在 `.repos/lua` 时会把 `onelua.c` 按通用 ISO C 配置编译为 `/lua.img`:
+不定义 `LUA_USE_POSIX`/`LUA_USE_LINUX` (wdos 没有进程、动态库和 POSIX 终端接口),
+使用 `-DLUA_USE_JUMPTABLE=0` 关闭 computed goto (Wind LLVM 后端不支持 `indirectbr` 与
+`blockaddr`), 并通过 `Examples/wdos/lua/lua.ld` 将代码/数据/BSS 放到更大的 wdos 程序装载区内.
+Lua 依赖的软浮点、数学函数、stdio、时间与临时文件接口由 picolibc 和 wdos 平台层提供;
+`os.rename` 使用 wdos 新增的 `rename` syscall, `getentropy`/`clock` 由 wdos 平台层实现.
+
+```text
+wdos:/> run /lua.img -e "print(6 * 7)"
+wdos:/> run /lua.img /examples/hello.lua
+wdos:/> run /lua.img /lua_test.lua
+```
+
+注意:
+
+- 标准库 `base`/`coroutine`/`debug`/`io`/`math`/`os`/`package`/`string`/`table`/`utf8` 均可用,
+  `require` 可以按默认路径 `./?.lua` 从当前目录加载 Lua 模块;
+- 当前不支持进程相关功能: `os.execute` 返回错误 (`ENOSYS`), `io.popen` 报错;
+  `package.loadlib` 无可加载的动态库; 没有 readline 库, 交互式 REPL 使用 wdos 控制台的行编辑;
+- Lua 解释器镜像约 4 MiB, 启动时 wdos 需要从 ext2 卷读取全部代码段, 因此首次运行会比普通
+  小镜像慢一些.
+
 ### picolibc (Wind C ABI) 程序
 
 `/pico_hello.img` 是链接 picolibc 的 Wind C ABI 示例 (由 `build.py` 在宿主上编译,
@@ -270,7 +297,9 @@ guest 工具链还需要:
   Meson (`WIND_MESON` 或 `.temp/meson-venv`) 按 `cross-wind.txt` 配置重新编译; 可用
   `WIND_PICOLIBC_BUILD` 指定构建目录;
 - `.repos/QBE`: `build.py` 会用 `clang` + `windllc-llvm` + `windasm` 交叉编译
-  `.repos/QBE/QBE` 与 `.repos/QBE/CProc`, 生成 guest `/qbe.img` 与 `/cproc.img`.
+  `.repos/QBE/QBE` 与 `.repos/QBE/CProc`, 生成 guest `/qbe.img` 与 `/cproc.img`;
+- `.repos/lua`: `build.py` 会用同一套 Wind C 工具链编译 `.repos/lua/onelua.c`,
+  生成 guest `/lua.img` 并打包 `/lua_test.lua` 与 `/examples/hello.lua`.
 
 `build.py` 会自动查找上述工具, 也可用环境变量覆盖:
 `WIND_CLANG`, `WIND_LLVM_WINDLLC`, `WIND_WINDASM`, `WIND_WINDLD`, `WDOS_MKIMAGE`,
@@ -326,7 +355,9 @@ build/wdos_get.exe .temp/out/ssd.img /work/note.txt .temp/note.txt
 4. 若镜像包含 guest 工具链, 再以 `session3.txt` 运行一次模拟器, 验证 wdos 内的
    `/pico_hello.img` (picolibc)、`/m2.img` 版本、M2 编译 `examples/tiny.c` → `windasm` →
    `windld` → 运行并检查退出码, 以及 `cproc.img` → `qbe.img` → `windasm` → `windld` →
-   运行 `/examples/hello.c` 的完整 picolibc 编译流程和镜像中示例源码内容.
+   运行 `/examples/hello.c` 的完整 picolibc 编译流程和镜像中示例源码内容;
+5. 若镜像包含 `/lua.img`, 再以 `session_lua.txt` 运行一次模拟器, 验证 `/lua_test.lua`
+   中的 Lua 标准库、浮点/软浮点、协程、`io`、`os` 与 `require` 测试以及 `-e` 与脚本运行.
 
 ```powershell
 ctest --test-dir build -R wdos_test --output-on-failure
@@ -335,7 +366,7 @@ ctest --test-dir build -R wdos_test --output-on-failure
 ## 7. 当前限制
 
 - 单任务, 不支持进程隔离; 已提供基础文件/内存/终端 syscall (`exit`/`open`/`read`/`write`/`close`/
-  `lseek`/`brk`/`unlink`/`ftruncate`/`ioctl`, 见 `include/wdos_abi.h`), 没有目录、`fstat`、
+  `lseek`/`brk`/`unlink`/`ftruncate`/`ioctl`/`rename`, 见 `include/wdos_abi.h`), 没有目录、`fstat`、
   `fork`/`exec` 等接口; 程序以 Supervisor 态运行, 可直接访问 MMIO; 提示符输入使用 `TRAP WAIT` 等待键盘中断,
   空闲时不持续消耗 CPU 指令步数;
 - 不支持把程序输出重定向到文件 (重定向仅作用于 Shell 命令自身的输出);

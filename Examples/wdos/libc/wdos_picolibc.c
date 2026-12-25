@@ -21,6 +21,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "../include/wdos_abi.h"
@@ -135,6 +136,29 @@ int ftruncate(int fd, off_t length) {
         0,
         0
     ));
+}
+
+int rename(const char *oldpath, const char *newpath) {
+    if (oldpath == NULL || newpath == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    return (int)syscall_or_errno(raw_syscall(
+        WDOS_SYSCALL_RENAME,
+        (long)(uintptr_t)oldpath,
+        (long)(uintptr_t)newpath,
+        0,
+        0,
+        0
+    ));
+}
+
+int system(const char *command) {
+    if (command == NULL) {
+        return 0;
+    }
+    errno = ENOSYS;
+    return -1;
 }
 
 int isatty(int fd) {
@@ -288,6 +312,60 @@ int gettimeofday(struct timeval *__restrict now, void *__restrict tz) {
     uint64_t ticks = *(volatile uint64_t *)(uintptr_t)(mmio_base + 0x1010ULL);
     now->tv_sec = (time_t)(ticks / frequency);
     now->tv_usec = (suseconds_t)(((ticks % frequency) * 1000000ULL) / frequency);
+    return 0;
+}
+
+clock_t clock(void) {
+    static bool started = false;
+    static struct timeval start;
+    struct timeval now;
+    if (gettimeofday(&now, NULL) != 0) {
+        return (clock_t)-1;
+    }
+    if (!started) {
+        start = now;
+        started = true;
+    }
+    int64_t microseconds = (int64_t)(now.tv_sec - start.tv_sec) * 1000000LL
+        + (int64_t)(now.tv_usec - start.tv_usec);
+    if (microseconds < 0) {
+        microseconds = 0;
+    }
+    return (clock_t)((microseconds * (int64_t)CLOCKS_PER_SEC) / 1000000LL);
+}
+
+int getentropy(void *buffer, size_t length) {
+    if (length > 256) {
+        errno = EIO;
+        return -1;
+    }
+    if (length != 0 && buffer == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    static uint64_t state = 0;
+    uint8_t *out = (uint8_t *)buffer;
+    if (state == 0) {
+        struct timeval now;
+        if (gettimeofday(&now, NULL) != 0) {
+            return -1;
+        }
+        state = ((uint64_t)now.tv_sec << 32) ^ (uint64_t)now.tv_usec;
+        state ^= (uint64_t)(uintptr_t)buffer * 0x9E3779B97F4A7C15ULL;
+        if (state == 0) {
+            state = 0x9E3779B97F4A7C15ULL;
+        }
+    }
+    for (size_t index = 0; index < length; index += 8) {
+        state += 0x9E3779B97F4A7C15ULL;
+        uint64_t value = state;
+        value = (value ^ (value >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        value = (value ^ (value >> 27)) * 0x94D049BB133111EBULL;
+        value ^= value >> 31;
+        for (size_t byte = 0; byte < 8 && index + byte < length; ++byte) {
+            out[index + byte] = (uint8_t)(value >> (byte * 8));
+        }
+    }
     return 0;
 }
 

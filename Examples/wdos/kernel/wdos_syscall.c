@@ -385,6 +385,58 @@ static long syscall_unlink(uint64_t path_address) {
     return syscall_error(result);
 }
 
+static long syscall_rename(uint64_t old_path_address, uint64_t new_path_address) {
+    if (active_shell == NULL || !active_shell->volume_mounted
+        || old_path_address == 0 || new_path_address == 0) {
+        return -WDOS_EINVAL;
+    }
+    const char *old_path = (const char *)(uintptr_t)old_path_address;
+    const char *new_path = (const char *)(uintptr_t)new_path_address;
+    char old_normalized[WDOS_PATH_MAX];
+    char new_normalized[WDOS_PATH_MAX];
+    if (!wdos_path_normalize(active_shell->cwd_path, old_path, old_normalized, sizeof(old_normalized))
+        || !wdos_path_normalize(active_shell->cwd_path, new_path, new_normalized, sizeof(new_normalized))) {
+        return -WDOS_ENAMETOOLONG;
+    }
+    char old_parent_path[WDOS_PATH_MAX];
+    char old_leaf[WDOS_PATH_MAX];
+    char new_parent_path[WDOS_PATH_MAX];
+    char new_leaf[WDOS_PATH_MAX];
+    if (!wdos_path_split_parent(old_normalized, old_parent_path, sizeof(old_parent_path), old_leaf, sizeof(old_leaf))
+        || !wdos_path_split_parent(new_normalized, new_parent_path, sizeof(new_parent_path), new_leaf, sizeof(new_leaf))) {
+        return -WDOS_EINVAL;
+    }
+    Ext2Volume *volume = active_shell->volume;
+    uint32_t old_parent_inode = 0;
+    uint32_t new_parent_inode = 0;
+    int result = ext2_resolve(volume, EXT2_ROOT_INODE, old_parent_path, &old_parent_inode);
+    if (result != EXT2_OK) {
+        return syscall_error(result);
+    }
+    result = ext2_resolve(volume, EXT2_ROOT_INODE, new_parent_path, &new_parent_inode);
+    if (result != EXT2_OK) {
+        return syscall_error(result);
+    }
+    Ext2Stat old_parent_stat;
+    Ext2Stat new_parent_stat;
+    result = ext2_get_stat(volume, old_parent_inode, &old_parent_stat);
+    if (result != EXT2_OK) {
+        return syscall_error(result);
+    }
+    if ((old_parent_stat.mode & EXT2_MODE_TYPE_MASK) != EXT2_MODE_DIR) {
+        return -WDOS_ENOTDIR;
+    }
+    result = ext2_get_stat(volume, new_parent_inode, &new_parent_stat);
+    if (result != EXT2_OK) {
+        return syscall_error(result);
+    }
+    if ((new_parent_stat.mode & EXT2_MODE_TYPE_MASK) != EXT2_MODE_DIR) {
+        return -WDOS_ENOTDIR;
+    }
+    result = ext2_rename(volume, old_parent_inode, old_leaf, new_parent_inode, new_leaf);
+    return syscall_error(result);
+}
+
 long wdos_syscall_dispatch(
     uint64_t number,
     uint64_t argument0,
@@ -414,6 +466,8 @@ long wdos_syscall_dispatch(
             return syscall_ftruncate(argument0, argument1);
         case WDOS_SYSCALL_IOCTL:
             return syscall_ioctl(argument0, argument1, argument2);
+        case WDOS_SYSCALL_RENAME:
+            return syscall_rename(argument0, argument1);
         case WDOS_SYSCALL_EXIT:
             return 0;
         default:
