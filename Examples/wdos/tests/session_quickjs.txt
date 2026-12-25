@@ -1,0 +1,4 @@
+run /qjs.img -e "print('qjs-eval', 1 + 2)"
+run /qjs.img /qjs_test.js
+run /qjs.img /examples/hello.js
+exit

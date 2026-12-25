@@ -127,7 +127,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     uint64_t steps = run_cpu_limited(cpu, 500000000ULL);
-    const uint64_t expected[8] = {
+    const uint64_t expected[10] = {
         6765ULL,
         36ULL,
         37ULL,
@@ -136,9 +136,11 @@ int main(int argc, char **argv) {
         55ULL,
         (uint64_t)(-3LL),
         91ULL,
+        97ULL,
+        110ULL,
     };
     bool ok = cpu->is_halt && !cpu->is_fault;
-    for (unsigned int index = 0; index < 8; index++) {
+    for (unsigned int index = 0; index < 10; index++) {
         uint8_t bytes[8];
         if (!cpu_memory_read(cpu, 0xE000ULL + (uint64_t)index * 8ULL, bytes, sizeof(bytes))) {
             ok = false;

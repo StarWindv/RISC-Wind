@@ -618,8 +618,8 @@ SDValue WindTargetLowering::LowerCall(CallLoweringInfo &CLI,
   SDValue CallNode = DAG.getNode(WindISD::CALL, DL, NodeTys, Ops);
   SDValue OutChain = CallNode.getValue(0);
   SDValue OutGlue = CallNode.getValue(1);
-  if (!StackArgs.empty())
-    OutGlue = SDValue();
+  // Keep the glue on the return-value CopyFromReg even with stack arguments so
+  // it cannot be scheduled after a later call that clobbers NR1.
   return LowerCallResult(OutChain, OutGlue, CallConv, IsVarArg, CLI.Ins, DL,
                          DAG, InVals);
 }

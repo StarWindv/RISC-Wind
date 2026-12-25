@@ -40,6 +40,10 @@ BitVector WindRegisterInfo::getReservedRegs(const MachineFunction &MF) const {
   BitVector Reserved(getNumRegs());
   for (const MCPhysReg *R = WindReserved; *R; ++R)
     Reserved.set(*R);
+  // Functions with dynamic stack objects use BPR as a stable frame pointer so
+  // that TPR can move for alloca while frame slots stay addressable.
+  if (MF.getFrameInfo().hasVarSizedObjects())
+    Reserved.set(Wind::BPR);
   return Reserved;
 }
 
@@ -48,7 +52,9 @@ WindRegisterInfo::getPointerRegClass(const MachineFunction &, unsigned) const {
   return &Wind::GPRRegClass;
 }
 
-Register WindRegisterInfo::getFrameRegister(const MachineFunction &) const {
+Register WindRegisterInfo::getFrameRegister(const MachineFunction &MF) const {
+  if (MF.getFrameInfo().hasVarSizedObjects())
+    return Wind::BPR;
   return Wind::TPR;
 }
 

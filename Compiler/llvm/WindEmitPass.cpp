@@ -561,6 +561,41 @@ void WindEmitPass::expandOnePseudo(MachineBasicBlock &MBB,
     BuildMI(MBB, Pos, DL, TII.get(Op), Dst).addReg(Src).addImm(Offset);
   };
 
+  auto emitMovImm64 = [&](Register Dst, uint64_t Value) {
+    BuildMI(MBB, It, DL, TII.get(Wind::W_SSUB), Dst)
+        .addReg(Dst)
+        .addReg(Dst);
+    if (Value == 0)
+      return;
+    if (Value <= 0xFFFFFFFFULL) {
+      BuildMI(MBB, It, DL, TII.get(Wind::W_ADDI), Dst)
+          .addReg(Dst)
+          .addImm((int64_t)Value);
+      return;
+    }
+    bool Started = false;
+    for (int ChunkIdx = 3; ChunkIdx >= 0; --ChunkIdx) {
+      uint64_t Chunk = (Value >> (ChunkIdx * 16)) & 0xFFFFULL;
+      if (!Started) {
+        if (Chunk != 0) {
+          BuildMI(MBB, It, DL, TII.get(Wind::W_ADDI), Dst)
+              .addReg(Dst)
+              .addImm((int64_t)Chunk);
+          Started = true;
+        }
+      } else {
+        BuildMI(MBB, It, DL, TII.get(Wind::W_LSFTI), Dst)
+            .addReg(Dst)
+            .addImm(16);
+        if (Chunk != 0) {
+          BuildMI(MBB, It, DL, TII.get(Wind::W_ADDI), Dst)
+              .addReg(Dst)
+              .addImm((int64_t)Chunk);
+        }
+      }
+    }
+  };
+
   if (Opc == Wind::P_CALL || Opc == Wind::P_CALLR) {
     bool IsIndirect = Opc == Wind::P_CALLR;
     unsigned StackCount = (unsigned)MI.getOperand(1).getImm();
@@ -574,7 +609,12 @@ void WindEmitPass::expandOnePseudo(MachineBasicBlock &MBB,
         int FI = MI.getOperand(2 + I).getIndex();
         Register FrameReg;
         StackOffset Off = TFI->getFrameIndexReference(MF, FI, FrameReg);
-        int64_t SrcOff = Off.getFixed() + (int64_t)AllocSize;
+        int64_t SrcOff = Off.getFixed();
+        // Without a frame pointer TPR moved by AllocSize, so the static
+        // frame reference shifted with it.  With BPR the frame base is
+        // stable and no adjustment is needed.
+        if (FrameReg == Wind::TPR)
+          SrcOff += (int64_t)AllocSize;
         BuildMI(MBB, It, DL, TII.get(Wind::W_COPY), Wind::FPR)
             .addReg(FrameReg);
         if (SrcOff > 0)
@@ -620,37 +660,52 @@ void WindEmitPass::expandOnePseudo(MachineBasicBlock &MBB,
   if (Opc == Wind::P_MOVI64) {
     Register Dst = MI.getOperand(0).getReg();
     uint64_t Value = (uint64_t)MI.getOperand(1).getImm();
-    BuildMI(MBB, It, DL, TII.get(Wind::W_SSUB), Dst)
+    emitMovImm64(Dst, Value);
+    MI.eraseFromParent();
+    return;
+  }
+  if (Opc == Wind::P_DYNALLOC) {
+    Register Dst = MI.getOperand(0).getReg();
+    Register Size = MI.getOperand(1).getReg();
+    uint64_t Align = (uint64_t)MI.getOperand(2).getImm();
+    if (Align == 0)
+      Align = 16;
+    if (Align < 16)
+      Align = 16;
+    // Round the allocation size up to 16 bytes so TPR remains 16-byte
+    // aligned across nested calls and further allocations.
+    BuildMI(MBB, It, DL, TII.get(Wind::W_COPY), Wind::FPR).addReg(Size);
+    BuildMI(MBB, It, DL, TII.get(Wind::W_ADDI), Wind::FPR)
+        .addReg(Wind::FPR)
+        .addImm(15);
+    emitMovImm64(Dst, ~15ULL);
+    BuildMI(MBB, It, DL, TII.get(Wind::W_NANDT), Dst)
+        .addReg(Wind::FPR)
+        .addReg(Dst);
+    BuildMI(MBB, It, DL, TII.get(Wind::W_NANDT), Dst)
         .addReg(Dst)
         .addReg(Dst);
-    if (Value != 0) {
-      if (Value <= 0xFFFFFFFFULL) {
-        BuildMI(MBB, It, DL, TII.get(Wind::W_ADDI), Dst)
-            .addReg(Dst)
-            .addImm((int64_t)Value);
-      } else {
-        bool Started = false;
-        for (int ChunkIdx = 3; ChunkIdx >= 0; --ChunkIdx) {
-          uint64_t Chunk = (Value >> (ChunkIdx * 16)) & 0xFFFFULL;
-          if (!Started) {
-            if (Chunk != 0) {
-              BuildMI(MBB, It, DL, TII.get(Wind::W_ADDI), Dst)
-                  .addReg(Dst)
-                  .addImm((int64_t)Chunk);
-              Started = true;
-            }
-          } else {
-            BuildMI(MBB, It, DL, TII.get(Wind::W_LSFTI), Dst)
-                .addReg(Dst)
-                .addImm(16);
-            if (Chunk != 0) {
-              BuildMI(MBB, It, DL, TII.get(Wind::W_ADDI), Dst)
-                  .addReg(Dst)
-                  .addImm((int64_t)Chunk);
-            }
-          }
-        }
-      }
+    if (Align <= 16) {
+      BuildMI(MBB, It, DL, TII.get(Wind::W_SSUB), Dst)
+          .addReg(Wind::TPR)
+          .addReg(Dst);
+      BuildMI(MBB, It, DL, TII.get(Wind::W_COPY), Wind::TPR).addReg(Dst);
+    } else {
+      BuildMI(MBB, It, DL, TII.get(Wind::W_SSUB), Wind::FPR)
+          .addReg(Wind::TPR)
+          .addReg(Dst);
+      BuildMI(MBB, It, DL, TII.get(Wind::W_SUBRI), Wind::FPR)
+          .addReg(Wind::FPR)
+          .addImm((int64_t)(Align - 1));
+      uint64_t Mask = ~(Align - 1);
+      emitMovImm64(Dst, Mask);
+      BuildMI(MBB, It, DL, TII.get(Wind::W_NANDT), Dst)
+          .addReg(Wind::FPR)
+          .addReg(Dst);
+      BuildMI(MBB, It, DL, TII.get(Wind::W_NANDT), Dst)
+          .addReg(Dst)
+          .addReg(Dst);
+      BuildMI(MBB, It, DL, TII.get(Wind::W_COPY), Wind::TPR).addReg(Dst);
     }
     MI.eraseFromParent();
     return;
@@ -701,7 +756,8 @@ void WindEmitPass::expandPseudos(MachineFunction &MF) {
       MachineInstr &MI = *It++;
       unsigned Opc = MI.getOpcode();
       if (Opc == Wind::P_CALL || Opc == Wind::P_CALLR ||
-          Opc == Wind::P_MOVI64 || Opc == Wind::P_FRAMEADDR ||
+          Opc == Wind::P_MOVI64 || Opc == Wind::P_DYNALLOC ||
+          Opc == Wind::P_FRAMEADDR ||
           Opc == Wind::P_STACK_STORE || Opc == Wind::P_STACK_LOAD) {
         MachineBasicBlock::iterator InsertIt = MI;
         expandOnePseudo(MBB, InsertIt, MI);

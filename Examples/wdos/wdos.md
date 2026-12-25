@@ -24,19 +24,21 @@
 | `Examples/wdos/include/wdos_abi.h`          | 程序侧 syscall ABI 常量与约定                                              |
 | `Examples/wdos/include/cproc/`              | CProc 内置标准头 (`stdarg.h`/`stddef.h`/`float.h` 等)                      |
 | `Examples/wdos/lua/`                        | 镜像内 Lua 测试脚本                                                        |
-| `Examples/wdos/examples/`                   | 镜像内示例源码 (`hello.c`, `tiny.c`, `hello.lua`)                          |
+| `Examples/wdos/quickjs/`                    | QuickJS 兼容层、桩头文件、链接脚本与测试脚本                               |
+| `Examples/wdos/examples/`                   | 镜像内示例源码 (`hello.c`, `tiny.c`, `hello.lua`, `hello.js`)              |
 | `Examples/wdos/programs/`                   | 示例程序 (`hello.c`, `status.c`, `fault.c`)                                |
 | `Examples/wdos/tools/`                      | 宿主工具 `wdos_mkimage`, `wdos_put`, `wdos_get` 与 `wdos_resize` 的 C 源码 |
-| `Examples/wdos/tests/`                      | 集成测试脚本 (`wdos_test.cmake` 与三份会话输入)                            |
+| `Examples/wdos/tests/`                      | 集成测试脚本 (`wdos_test.cmake` 与多份会话输入)                            |
 
 wdos 使用两个独立提取的驱动库:
 
 - `Firmware/FileSystem/`: ext2 文件系统驱动, 见 [`ext2.md`](../../Firmware/FileSystem/ext2.md);
 - `Firmware/Disk/wind_disk.asm`: `TRAP DISK` 的阻塞式 C ABI 封装, 见 [`wind_disk.md`](../../Firmware/Disk/wind_disk.md).
 
-`build.py` 在 `.repos/M2-Planet`、`.repos/picolibc`、`.repos/QBE` 与 `.repos/lua` 存在时还会构建 guest 工具链并打包进镜像:
+`build.py` 在 `.repos/M2-Planet`、`.repos/picolibc`、`.repos/QBE`、`.repos/lua` 与 `.repos/quickjs` 存在时还会构建 guest 工具链并打包进镜像:
 `/m2.img` (M2-Planet)、`/cproc.img` (CProc 前端)、`/qbe.img` (QBE 代码生成器)、
 `/lua.img` (由 `.repos/lua/onelua.c` 构建的 Lua 解释器)、`/lua_test.lua`、
+`/qjs.img` (由 `.repos/quickjs` 构建的 QuickJS 解释器)、`/qjs_test.js`、
 `/windasm.img`、`/windld.img`、`/m2_crt0.rwo`、`/libc-core.rwo`、`/m2.ld`、`/app.ld`、
 `/m2libc/` (已统一为 LF 换行)、`/examples/`、`/picolibc/` (`libc.a`、`libos-fallback.a`、
 wdos 平台对象 `wdos_picolibc.rwo`/`wdos_multi3.rwo`/`wdos_start.rwo`、
@@ -259,6 +261,35 @@ wdos:/> run /lua.img /lua_test.lua
 - Lua 解释器镜像约 4 MiB, 启动时 wdos 需要从 ext2 卷读取全部代码段, 因此首次运行会比普通
   小镜像慢一些.
 
+### 运行 QuickJS (`.repos/quickjs`)
+
+`build.py` 在存在 `.repos/quickjs` 时会把 QuickJS 独立解释器 `qjs` 编译为 `/qjs.img`,
+并把 `Examples/wdos/quickjs/qjs_test.js` 与 `Examples/wdos/examples/hello.js` 打包为
+`/qjs_test.js` 与 `/examples/hello.js`. `.repos/quickjs` 本身保持不修改, `build.py` 在
+`<out>/obj/quickjs-src/quickjs.c` 生成一份仅做两处兼容改动的小副本 (为 Wind C 库启用时区回退
+分支, 并在关闭 `CONFIG_ATOMICS` 时跳过 `js_atomics_free_waiters`). 编译时使用
+`-D__EMSCRIPTEN__` 关闭 computed goto (Wind LLVM 后端不支持 `indirectbr`) 并禁用
+`CONFIG_ATOMICS`; `Examples/wdos/quickjs/wdos_quickjs_compat.c` 配合 `pthread.h`/`stdatomic.h`
+桩头文件为 `quickjs-libc` 的进程/线程/动态库/POSIX 文件系统接口提供错误桩 (返回 `ENOSYS`
+等, 不伪装成功). QuickJS 代码段约 10 MiB, 会覆盖默认链接脚本的 `.data` 地址, 因此使用
+`Examples/wdos/quickjs/qjs.ld` 链接.
+
+```text
+wdos:/> run /qjs.img -e "print(1 + 2)"
+wdos:/> run /qjs.img /examples/hello.js
+wdos:/> run /qjs.img /qjs_test.js
+```
+
+注意:
+
+- `/qjs.img` 是完整的 QuickJS 解释器, 支持脚本文件与 `-e` 表达式求值, 并提供 ES 标准内建对象、
+  模块加载基础流程与 `--std` (`std`/`os` 模块基础接口);
+- wdos 单任务环境没有进程/线程/动态库, `quickjs-libc` 的 `os.exec`/`os.fork`/`os.waitpid`、
+  `Worker`、`dlopen` 等不可用 (兼容层返回错误), `Atomics.*` 在编译期禁用; `os` 模块的
+  文件读写依赖 wdos 已有的 fd/stdio syscall, 目录相关操作返回 `ENOSYS`;
+- QuickJS 镜像约 10.8 MiB, 启动时 wdos 需要从 ext2 卷读取全部代码段, 因此首次运行会比普通
+  小镜像慢一些.
+
 ### picolibc (Wind C ABI) 程序
 
 `/pico_hello.img` 是链接 picolibc 的 Wind C ABI 示例 (由 `build.py` 在宿主上编译,
@@ -301,7 +332,9 @@ guest 工具链还需要:
 - `.repos/QBE`: `build.py` 会用 `clang` + `windllc-llvm` + `windasm` 交叉编译
   `.repos/QBE/QBE` 与 `.repos/QBE/CProc`, 生成 guest `/qbe.img` 与 `/cproc.img`;
 - `.repos/lua`: `build.py` 会用同一套 Wind C 工具链编译 `.repos/lua/onelua.c`,
-  生成 guest `/lua.img` 并打包 `/lua_test.lua` 与 `/examples/hello.lua`.
+  生成 guest `/lua.img` 并打包 `/lua_test.lua` 与 `/examples/hello.lua`;
+- `.repos/quickjs`: `build.py` 会用同一套 Wind C 工具链编译 QuickJS 解释器并生成 guest
+  `/qjs.img`, 同时打包 `/qjs_test.js` 与 `/examples/hello.js`.
 
 `build.py` 会自动查找上述工具, 也可用环境变量覆盖:
 `WIND_CLANG`, `WIND_LLVM_WINDLLC`, `WIND_WINDASM`, `WIND_WINDLD`, `WDOS_MKIMAGE`,
@@ -317,9 +350,9 @@ build/emulator.exe .temp/wdos/run/config.bin --disk .temp/wdos/run/ssd.img
 
 - `--out DIR`: 输出目录 (默认 `.temp/wdos`), 生成 `wdos.img`、各程序镜像、guest 工具链镜像、
   `bootloader.img`、`keyboard_firmware.img` 与 `run/{config.bin,ssd.img}`;
-- `--volume-blocks N`: ext2 卷大小 (4096 字节块数, 默认 8192 即 32 MiB);
+- `--volume-blocks N`: ext2 卷大小 (4096 字节块数, 默认 16384 即 64 MiB, 足以容纳工具链与 QuickJS 等完整镜像);
 - `--memory-size N`: guest 内存大小 (字节, 支持 `0x` 前缀, 默认 `0x4000000` 即 64 MiB);
-- `--skip-toolchain`: 跳过 M2-Planet/picolibc/CProc/QBE guest 工具链构建与打包;
+- `--skip-toolchain`: 跳过 M2-Planet/picolibc/CProc/QBE/Lua/QuickJS 等 guest 工具链镜像的构建与打包;
 - `--run`: 构建完成后直接启动模拟器.
 
 ### 宿主工具
@@ -367,7 +400,10 @@ build/wdos_resize.exe .temp/out/ssd.img 16384
    `windld` → 运行并检查退出码, 以及 `cproc.img` → `qbe.img` → `windasm` → `windld` →
    运行 `/examples/hello.c` 的完整 picolibc 编译流程和镜像中示例源码内容;
 5. 若镜像包含 `/lua.img`, 再以 `session_lua.txt` 运行一次模拟器, 验证 `/lua_test.lua`
-   中的 Lua 标准库、浮点/软浮点、协程、`io`、`os` 与 `require` 测试以及 `-e` 与脚本运行.
+   中的 Lua 标准库、浮点/软浮点、协程、`io`、`os` 与 `require` 测试以及 `-e` 与脚本运行;
+6. 若镜像包含 `/qjs.img`, 再以 `session_quickjs.txt` 运行一次模拟器, 验证 `/qjs_test.js`
+   中的 QuickJS 语法、闭包、类继承、正则、日期、Map/Set、TypedArray、Proxy、生成器、
+   异常与 Promise 测试以及 `-e` 与 `/examples/hello.js` 脚本运行.
 
 ```powershell
 ctest --test-dir build -R wdos_test --output-on-failure

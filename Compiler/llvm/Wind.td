@@ -110,6 +110,11 @@ def P_CALLR : WindPseudo<(outs), (ins GPR:$target, i64imm:$stack_count, variable
 }
 
 def P_MOVI64 : WindPseudo<(outs GPR:$rd), (ins i64imm:$imm)>;
+def P_DYNALLOC : WindPseudo<(outs GPR:$rd), (ins GPR:$size, i64imm:$align)> {
+  let hasSideEffects = 1;
+  let Uses = [TPR];
+  let Defs = [TPR];
+}
 def P_ADDR : WindPseudo<(outs GPR:$rd), (ins symtarget:$sym)>;
 def P_FRAMEADDR : WindPseudo<(outs GPR:$rd), (ins fiproxy:$fi)>;
 def P_STACK_STORE : WindPseudo<(outs), (ins GPR:$src, fiproxy:$fi)> {

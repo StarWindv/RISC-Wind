@@ -22,6 +22,8 @@ built and staged into the ext2 volume as well:
     /picolibc/                          Wind ABI libc.a, fallback runtime,
                                         wdos picolibc startup layer and headers
     /cproc/include/                     compiler-provided C headers for CProc
+    /lua.img, /lua_test.lua             Lua interpreter (when .repos/lua exists)
+    /qjs.img, /qjs_test.js              QuickJS interpreter (when .repos/quickjs exists)
     /examples/hello.c, /examples/tiny.c sample programs for the in-DOS loop
 """
 from __future__ import annotations
@@ -59,10 +61,12 @@ QBE_DIR = ROOT / ".repos" / "QBE" / "QBE"
 CPROC_DIR = ROOT / ".repos" / "QBE" / "CProc"
 LUA_DIR = ROOT / ".repos" / "lua"
 LUA_PORT_DIR = WDOS_DIR / "lua"
+QUICKJS_DIR = ROOT / ".repos" / "quickjs"
+QUICKJS_PORT_DIR = WDOS_DIR / "quickjs"
 
 KERNEL_STACK_TOP = 0x500000
 MEMORY_SIZE = 0x4000000
-DEFAULT_VOLUME_BLOCKS = 8192
+DEFAULT_VOLUME_BLOCKS = 16384
 
 EXT2_SOURCES = [
     "ext2_cache.c",
@@ -235,6 +239,37 @@ def run(command: list[str], *, cwd: Path | None = None, env: dict[str, str] | No
 
 def normalize_lines(data: bytes) -> bytes:
     return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
+def patch_quickjs_source(source: Path, target: Path) -> None:
+    """Create the small wdos-adjusted copy of QuickJS's quickjs.c.
+
+    The upstream tree under .repos/quickjs is left untouched: the timezone
+    fallback is enabled for the Wind C library, and the atomics waiter cleanup
+    call is compiled out together with CONFIG_ATOMICS.
+    """
+    data = normalize_lines(source.read_bytes())
+    replacements = [
+        (
+            b"    js_atomics_free_waiters(rt);\n",
+            b"#ifdef CONFIG_ATOMICS\n"
+            b"    js_atomics_free_waiters(rt);\n"
+            b"#endif\n",
+        ),
+        (
+            b"#if defined(_WIN32)\n    {\n        struct tm *tm;\n",
+            b"#if defined(_WIN32) || defined(__wind__)\n"
+            b"    {\n        struct tm *tm;\n",
+        ),
+    ]
+    for old, new in replacements:
+        if old not in data:
+            raise SystemExit(
+                f"wdos build: unexpected QuickJS source layout in {source}"
+            )
+        data = data.replace(old, new, 1)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
 
 
 class Builder:
@@ -556,12 +591,18 @@ class Builder:
         self._picolibc_platform_objects = objects
         return objects
 
-    def link_picolibc_image(self, image: Path, objects: list[Path]) -> None:
+    def link_picolibc_image(
+        self,
+        image: Path,
+        objects: list[Path],
+        linker_script: Path | None = None,
+    ) -> None:
         build = self.ensure_picolibc_build()
         platform = self.build_picolibc_platform()
+        script = linker_script or (LIBC_DIR / "wdos_picolibc.ld")
         run([
             self.windld,
-            "-T", str(LIBC_DIR / "wdos_picolibc.ld"),
+            "-T", str(script),
             "-o", str(image),
             "-e", "_start",
             *[str(item) for item in objects],
@@ -701,6 +742,61 @@ class Builder:
         self.link_picolibc_image(image, [output])
         return image
 
+    def build_quickjs(self) -> Path:
+        if not QUICKJS_DIR.exists():
+            raise SystemExit("wdos build: .repos/quickjs is missing; QuickJS cannot be built")
+        required = [
+            "quickjs.c",
+            "quickjs-libc.c",
+            "qjs.c",
+            "repl.c",
+            "cutils.c",
+            "dtoa.c",
+            "libregexp.c",
+            "libunicode.c",
+        ]
+        for name in required:
+            if not (QUICKJS_DIR / name).exists():
+                raise SystemExit(f"wdos build: .repos/quickjs/{name} is missing")
+        version_file = QUICKJS_DIR / "VERSION"
+        version = (
+            version_file.read_text(encoding="ascii").strip()
+            if version_file.exists()
+            else "2026-06-04"
+        )
+        patched_source = self.obj_dir / "quickjs-src" / "quickjs.c"
+        patch_quickjs_source(QUICKJS_DIR / "quickjs.c", patched_source)
+        flags = [
+            "-I", str(QUICKJS_DIR),
+            "-I", str(QUICKJS_PORT_DIR),
+            "-D_GNU_SOURCE",
+            f'-DCONFIG_VERSION="{version}"',
+            "-D__EMSCRIPTEN__",
+        ]
+        sources = [
+            ("qjs_quickjs", patched_source),
+            ("qjs_quickjs-libc", QUICKJS_DIR / "quickjs-libc.c"),
+            ("qjs_cutils", QUICKJS_DIR / "cutils.c"),
+            ("qjs_dtoa", QUICKJS_DIR / "dtoa.c"),
+            ("qjs_libregexp", QUICKJS_DIR / "libregexp.c"),
+            ("qjs_libunicode", QUICKJS_DIR / "libunicode.c"),
+            ("qjs_qjs", QUICKJS_DIR / "qjs.c"),
+            ("qjs_repl", QUICKJS_DIR / "repl.c"),
+            ("qjs_compat", QUICKJS_PORT_DIR / "wdos_quickjs_compat.c"),
+        ]
+        objects: list[Path] = []
+        for name, source in sources:
+            output = self.toolchain_dir / f"{name}.rwo"
+            self.compile_wind_c(source, output, flags)
+            objects.append(output)
+        image = self.out_dir / "qjs.img"
+        self.link_picolibc_image(
+            image,
+            objects,
+            linker_script=QUICKJS_PORT_DIR / "qjs.ld",
+        )
+        return image
+
     def stage_text(self, source: Path, dos_path: str) -> tuple[Path, str]:
         parts = [part for part in dos_path.split("/") if part]
         target = self.stage_dir.joinpath(*parts)
@@ -719,6 +815,7 @@ class Builder:
         qbe_image: Path | None = None,
         cproc_image: Path | None = None,
         lua_image: Path | None = None,
+        qjs_image: Path | None = None,
     ) -> list[tuple[Path, str]]:
         files: list[tuple[Path, str]] = [
             (m2_image, "/m2.img"),
@@ -738,7 +835,7 @@ class Builder:
             if relative.parts and relative.parts[0] == "test":
                 continue
             files.append(self.stage_text(source, "/m2libc/" + relative.as_posix()))
-        for pattern in ("*.c", "*.lua"):
+        for pattern in ("*.c", "*.lua", "*.js"):
             for source in sorted(EXAMPLES_DIR.glob(pattern)):
                 files.append(self.stage_text(source, "/examples/" + source.name))
         if qbe_image is not None:
@@ -750,6 +847,11 @@ class Builder:
             lua_test = LUA_PORT_DIR / "lua_test.lua"
             if lua_test.exists():
                 files.append(self.stage_text(lua_test, "/lua_test.lua"))
+        if qjs_image is not None:
+            files.append((qjs_image, "/qjs.img"))
+            qjs_test = QUICKJS_PORT_DIR / "qjs_test.js"
+            if qjs_test.exists():
+                files.append(self.stage_text(qjs_test, "/qjs_test.js"))
         for source in sorted((PICOLIBC_DIR / "libc" / "include").rglob("*.h")):
             if source.is_file():
                 relative = source.relative_to(PICOLIBC_DIR / "libc" / "include")
@@ -843,6 +945,7 @@ def main() -> int:
             qbe_image = builder.build_guest_qbe() if QBE_DIR.exists() else None
             cproc_image = builder.build_guest_cproc() if CPROC_DIR.exists() else None
             lua_image = builder.build_lua() if LUA_DIR.exists() else None
+            qjs_image = builder.build_quickjs() if QUICKJS_DIR.exists() else None
             extra_files = builder.collect_toolchain_files(
                 m2_image,
                 libc_core,
@@ -853,6 +956,7 @@ def main() -> int:
                 qbe_image,
                 cproc_image,
                 lua_image,
+                qjs_image,
             )
         else:
             print("skipping guest toolchain: .repos/M2-Planet or .repos/picolibc not found")

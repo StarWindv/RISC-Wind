@@ -115,6 +115,23 @@ void WindDAGToDAGISel::Select(SDNode *N) {
     CurDAG->RemoveDeadNode(N);
     return;
   }
+  case ISD::DYNAMIC_STACKALLOC: {
+    SDValue Chain = N->getOperand(0);
+    SDValue Size = N->getOperand(1);
+    uint64_t Align = 16;
+    if (const auto *AlignNode = dyn_cast<ConstantSDNode>(N->getOperand(2))) {
+      if (AlignNode->getZExtValue() != 0)
+        Align = std::max<uint64_t>(16, AlignNode->getZExtValue());
+    }
+    SDValue AlignImm = CurDAG->getTargetConstant((int64_t)Align, DL, MVT::i64);
+    SDValue Ops[] = {Size, AlignImm, Chain};
+    SDVTList VTs = CurDAG->getVTList(MVT::i64, MVT::Other);
+    SDNode *Res = CurDAG->getMachineNode(Wind::P_DYNALLOC, DL, VTs, Ops);
+    ReplaceUses(SDValue(N, 0), SDValue(Res, 0));
+    ReplaceUses(SDValue(N, 1), SDValue(Res, 1));
+    CurDAG->RemoveDeadNode(N);
+    return;
+  }
   case ISD::ADD: {
     SDNode *ResNode = CurDAG->getMachineNode(Wind::W_SADD, DL, N->getValueType(0),
                                          N->getOperand(0), N->getOperand(1));

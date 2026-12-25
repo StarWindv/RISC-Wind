@@ -20,7 +20,7 @@ endif()
 
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -E env ${ENV_ARGS}
-        "${PYTHON}" "${SOURCEDIR}/Examples/wdos/build.py" --out "${WORKDIR}" --volume-blocks 8192
+        "${PYTHON}" "${SOURCEDIR}/Examples/wdos/build.py" --out "${WORKDIR}" --volume-blocks 16384
     WORKING_DIRECTORY "${SOURCEDIR}"
     RESULT_VARIABLE BUILD_RESULT
     OUTPUT_VARIABLE BUILD_OUTPUT
@@ -99,6 +99,19 @@ if(EXISTS "${WORKDIR}/lua.img")
     string(FIND "${SESSION_LUA_OUTPUT}" "FAIL " LUA_FAIL_POSITION)
     if(NOT LUA_FAIL_POSITION EQUAL -1)
         message(FATAL_ERROR "session lua tests reported failures:\n--- output ---\n${SESSION_LUA_OUTPUT}")
+    endif()
+endif()
+
+if(EXISTS "${WORKDIR}/qjs.img")
+    run_wdos_session("${SOURCEDIR}/Examples/wdos/tests/session_quickjs.txt" 120000000000 SESSION_QUICKJS_OUTPUT)
+
+    require_text("${SESSION_QUICKJS_OUTPUT}" "qjs-eval 3" "session quickjs -e")
+    require_text("${SESSION_QUICKJS_OUTPUT}" "QJS_TESTS_DONE" "session quickjs tests")
+    require_text("${SESSION_QUICKJS_OUTPUT}" "promise-ok 42" "session quickjs promise")
+    require_text("${SESSION_QUICKJS_OUTPUT}" "hello from JavaScript on wdos!" "session quickjs example")
+    string(FIND "${SESSION_QUICKJS_OUTPUT}" "FAIL " QUICKJS_FAIL_POSITION)
+    if(NOT QUICKJS_FAIL_POSITION EQUAL -1)
+        message(FATAL_ERROR "session quickjs tests reported failures:\n--- output ---\n${SESSION_QUICKJS_OUTPUT}")
     endif()
 endif()
 
