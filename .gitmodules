@@ -13,3 +13,6 @@
 [submodule ".repos/lua"]
 	path = .repos/lua
 	url = https://github.com/lua/lua
+[submodule ".repos/quickjs"]
+	path = .repos/quickjs
+	url = https://github.com/bellard/quickjs
