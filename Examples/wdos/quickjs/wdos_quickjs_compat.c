@@ -242,11 +242,31 @@ int fcntl(int fd, int command, ...) {
 }
 
 int poll(struct pollfd fds[], nfds_t nfds, int timeout) {
+    int ready = 0;
+
     if (fds != NULL) {
         for (nfds_t index = 0; index < nfds; ++index) {
             fds[index].revents = 0;
+            int fd = fds[index].fd;
+            short events = fds[index].events;
+            short revents = 0;
+            // wdos console descriptors are always ready.  Reporting stdin as
+            // readable lets QuickJS's event loop invoke the read handler,
+            // whose blocking read uses TRAP WAIT instead of spinning.
+            if (fd >= 0 && fd <= 2) {
+                if ((events & POLLIN) != 0)
+                    revents |= POLLIN;
+                if ((events & POLLOUT) != 0)
+                    revents |= POLLOUT;
+            }
+            if (revents != 0) {
+                fds[index].revents = revents;
+                ready++;
+            }
         }
     }
+    if (ready > 0)
+        return ready;
     if (timeout > 0) {
         struct timespec request;
         request.tv_sec = timeout / 1000;
