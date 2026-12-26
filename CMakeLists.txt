@@ -351,6 +351,16 @@ if(WIND_GUEST_PYTHON AND WIND_CLANG AND EXISTS "${WIND_LLVM_WINDLLC}")
         --wdos-mkimage "$<TARGET_FILE:wdos_mkimage>"
         --wdos-put "$<TARGET_FILE:wdos_put>"
     )
+    add_test(NAME wdos_build_config_test COMMAND "${WIND_GUEST_PYTHON}"
+        "${CMAKE_SOURCE_DIR}/Examples/wdos/tests/run_wdos_build_config_test.py"
+        --root "${CMAKE_SOURCE_DIR}"
+        --clang "${WIND_CLANG}"
+        --windllc "${WIND_LLVM_WINDLLC}"
+        --windasm "$<TARGET_FILE:windasm>"
+        --windld "$<TARGET_FILE:windld>"
+        --wdos-mkimage "$<TARGET_FILE:wdos_mkimage>"
+        --wdos-get "$<TARGET_FILE:wdos_get>"
+    )
     add_test(NAME picolibc_network_test COMMAND "${WIND_GUEST_PYTHON}"
         "${CMAKE_SOURCE_DIR}/Firmware/Network/run_picolibc_network_test.py"
         --root "${CMAKE_SOURCE_DIR}"

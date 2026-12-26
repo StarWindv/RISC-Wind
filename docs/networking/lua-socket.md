@@ -10,7 +10,7 @@ wdos 的 `/lua.img` 内置 `socket` 模块 (`require("socket")`), 实现位于 `
 - `Examples/wdos/lua/lua_app.c` 提供同名替换 `luaL_openselectedlibs`, 在标准库加载后注册 `socket` 到
   `package.loaded`, 再包含 stock `lua.c` 作为 CLI;
 - `lua_socket.c` 编译为独立模块对象, 与 `lua_core`/`lua_app` 及 wdos picolibc 平台对象一起链接为 `lua.img`;
-- 构建逻辑在 `Examples/wdos/build_lua.py`, 由 `build.py` 调用.
+- 构建逻辑由 `Examples/wdos/build_manifest.json` 的 `lua` 子模块描述, 由 `build.py` 调用 `Examples/wdos/wdos_build/submodules/guest_tool.py` 执行.
 
 ## API
 

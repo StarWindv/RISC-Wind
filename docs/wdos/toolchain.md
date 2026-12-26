@@ -6,6 +6,9 @@
 `build/emulator.exe`), 并构建 LLVM 后端 (`Compiler/llvm/build/windllc-llvm.exe`), 同时存在 CMake 构建的宿主工具
 `build/wdos_mkimage.exe`, `build/wdos_put.exe`, `build/wdos_get.exe` 与 `build/wdos_resize.exe`.
 
+构建由 `Examples/wdos/build_manifest.json` 中的数据驱动清单决定要构建哪些子模块以及每个子模块的必需文件;
+`build.py` 仅作为入口, 实现位于 `Examples/wdos/wdos_build/`. 清单结构与布局覆盖见 [构建清单与布局配置](build-config.md).
+
 初始化 `.repos/` 子模块后, `build.py` 会为客机镜像生成如下工具链:
 
 - M2-Planet: C 编译器
@@ -32,6 +35,8 @@ build/emulator.exe .temp/wdos/run/config.bin --disk .temp/wdos/run/ssd.img
 - `--volume-blocks N`: ext2 卷大小 (4096 字节块数, 默认 16384 即 64 MiB);
 - `--memory-size N`: guest 内存大小 (字节, 支持 `0x` 前缀, 默认 `0x4000000` 即 64 MiB);
 - `--skip-toolchain`: 跳过 guest 工具链镜像的构建与打包;
+- `--config FILE`: 叠加自定义 JSON 配置, 可覆盖 `layout` (镜像内目录/后缀) 与 `enabled_submodules`/`disabled_submodules` 等,
+  详见 [构建清单与布局配置](build-config.md);
 - NIC 参数: `--nic-backend none|loopback|udp-vnet|nat`、`--nic-mac`、
   `--nat-guest-ip`/`--nat-gateway-ip`/`--nat-netmask`/`--nat-dns-ip`/`--nat-dns-port`、可重复的 `--port-map`;
 - `--run`: 构建完成后直接启动模拟器.

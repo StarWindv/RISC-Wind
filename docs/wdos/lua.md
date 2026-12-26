@@ -7,8 +7,9 @@
 - 使用 `Examples/wdos/libc/wdos_picolibc.ld` 链接; Lua 依赖的软浮点、数学函数、stdio、时间与临时文件接口由
   picolibc 和 wdos 平台层提供; `os.rename` 使用 wdos `rename` syscall, `getentropy`/`clock` 由平台层实现.
 
-`build_lua.py` 将 `onelua.c` 以 `-DMAKE_LIB` 编译为 `lua_core.rwo`, 再由 `lua_app.c` 包装 stock `lua.c` 并在
+`Examples/wdos/build_manifest.json` 中的 `lua` 子模块将 `onelua.c` 以 `-DMAKE_LIB` 编译, 再由 `lua_app.c` 包装 stock `lua.c` 并在
 `luaL_openselectedlibs` 中注册内置 `socket` 模块; `Examples/wdos/lua/lua_socket.c` 实现模块本身, 无需修改 `.repos/lua`.
+该子模块由 `Examples/wdos/wdos_build/submodules/guest_tool.py` 处理, 默认安装为 `/lua.img`.
 
 ```text
 wdos:/> run /lua.img -e "print(6 * 7)"

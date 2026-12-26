@@ -5,17 +5,18 @@
 
 ## 文档导航
 
-| 文档                           | 内容                                                             |
-|--------------------------------|------------------------------------------------------------------|
-| [Shell](shell.md)              | 行编辑、历史、重定向、命令一览                                   |
-| [程序模型](programs.md)        | 程序入口/参数、加载与运行、编写程序、返回值与异常处理            |
-| [系统调用](syscalls.md)        | `TRAP SOFT` ABI、syscall 表、终端 ioctl、网络/时间接口           |
-| [构建与工具链](toolchain.md)   | `build.py` 与 guest 工具链 (M2-Planet、CProc+QBE)                |
-| [picolibc 平台层](picolibc.md) | `/picolibc/` 内容、平台对象、POSIX socket 与链接流程             |
-| [Lua 运行时](lua.md)           | `/lua.img` 的构建、用法、标准库与限制                            |
-| [QuickJS 运行时](quickjs.md)   | `/qjs.img` 的构建、用法与限制                                    |
-| [宿主工具](host-tools.md)      | `wdos_mkimage`、`wdos_put`、`wdos_get`、`wdos_resize` 与打包选项 |
-| [当前限制](limitations.md)     | wdos 已知限制                                                    |
+| 文档                                  | 内容                                                             |
+|---------------------------------------|------------------------------------------------------------------|
+| [Shell](shell.md)                     | 行编辑、历史、重定向、命令一览                                   |
+| [程序模型](programs.md)               | 程序入口/参数、加载与运行、编写程序、返回值与异常处理            |
+| [系统调用](syscalls.md)               | `TRAP SOFT` ABI、syscall 表、终端 ioctl、网络/时间接口           |
+| [构建与工具链](toolchain.md)          | `build.py` 与 guest 工具链 (M2-Planet、CProc+QBE)                |
+| [构建清单与布局配置](build-config.md) | 子模块清单、必需文件与安装路径/后缀覆盖配置                      |
+| [picolibc 平台层](picolibc.md)        | `/picolibc/` 内容、平台对象、POSIX socket 与链接流程             |
+| [Lua 运行时](lua.md)                  | `/lua.img` 的构建、用法、标准库与限制                            |
+| [QuickJS 运行时](quickjs.md)          | `/qjs.img` 的构建、用法与限制                                    |
+| [宿主工具](host-tools.md)             | `wdos_mkimage`、`wdos_put`、`wdos_get`、`wdos_resize` 与打包选项 |
+| [当前限制](limitations.md)            | wdos 已知限制                                                    |
 
 ## 目录结构
 
@@ -24,7 +25,9 @@
 | `Examples/wdos/wdos.ld`                     | wdos 内核链接脚本                                                     |
 | `Examples/wdos/app.ld`                      | 普通 C 程序默认链接脚本                                               |
 | `Examples/wdos/m2.ld`                       | 链接 M2libc 的 M2-Planet 程序默认链接脚本                             |
-| `Examples/wdos/build.py`                    | 一键构建内核、示例程序、guest 工具链与固件并打包 SSD 镜像             |
+| `Examples/wdos/build.py`                    | 构建入口 (参数解析与流程编排)                                         |
+| `Examples/wdos/build_manifest.json`         | 数据驱动的子模块清单、必需文件与默认安装布局                          |
+| `Examples/wdos/wdos_build/`                 | 模块化构建实现 (清单/布局、编译服务、子模块处理器)                    |
 | `Examples/wdos/kernel/`                     | 内核 C 源码 (Shell、命令、控制台、程序加载器、磁盘对接等)             |
 | `Examples/wdos/runtime/wdos_runtime.asm`    | trap 向量入口、程序切换辅助、trap/CSR 包装                            |
 | `Examples/wdos/runtime/app_crt0.asm`        | 普通 C 程序启动桩 (`_start`)                                          |
@@ -92,7 +95,7 @@ build/emulator.exe .temp/wdos/run/config.bin --disk .temp/wdos/run/ssd.img
 ## 测试
 
 ```powershell
-ctest --test-dir build -R "wdos_test|wdos_network_test|wdos_lua_socket_test" --output-on-failure
+ctest --test-dir build -R "wdos_test|wdos_network_test|wdos_lua_socket_test|wdos_build_config_test" --output-on-failure
 ```
 
 `wdos_test` 覆盖文件系统、Shell、M2-Planet/CProc+QBE/picolibc、Lua、QuickJS 与 Tree; 网络测试说明见

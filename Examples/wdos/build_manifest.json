@@ -1,0 +1,591 @@
+{
+  "version": 1,
+  "compile_c": {
+    "include_dirs": [
+      "Examples/wdos/kernel",
+      "Firmware/FileSystem",
+      "Firmware/include",
+      "Firmware/RTC",
+      "Firmware/Network",
+      "Examples/wdos/include"
+    ]
+  },
+  "groups": {
+    "toolchain": {
+      "requires_paths": [
+        ".repos/M2-Planet",
+        ".repos/picolibc"
+      ]
+    }
+  },
+  "layout": {
+    "default": {
+      "path": "",
+      "suffix": ""
+    },
+    "programs": {},
+    "artifacts": {}
+  },
+  "submodules": [
+    {
+      "id": "kernel",
+      "kind": "kernel",
+      "required": [
+        "Examples/wdos/kernel/wdos.h",
+        "Examples/wdos/kernel/wdos_commands.h",
+        "Examples/wdos/kernel/wdos_lib.h",
+        "Examples/wdos/wdos.ld"
+      ],
+      "c_sources": [
+        "Examples/wdos/kernel/wdos_cmds_fs.c",
+        "Examples/wdos/kernel/wdos_cmds_misc.c",
+        "Examples/wdos/kernel/wdos_console.c",
+        "Examples/wdos/kernel/wdos_disk.c",
+        "Examples/wdos/kernel/wdos_fs_util.c",
+        "Examples/wdos/kernel/wdos_lib.c",
+        "Examples/wdos/kernel/wdos_loader.c",
+        "Examples/wdos/kernel/wdos_main.c",
+        "Examples/wdos/kernel/wdos_shell.c",
+        "Examples/wdos/kernel/wdos_syscall.c",
+        "Examples/wdos/kernel/wdos_time.c",
+        "Firmware/FileSystem/ext2_cache.c",
+        "Firmware/FileSystem/ext2_super.c",
+        "Firmware/FileSystem/ext2_inode.c",
+        "Firmware/FileSystem/ext2_file.c",
+        "Firmware/FileSystem/ext2_dir.c",
+        "Firmware/FileSystem/ext2_format.c",
+        "Firmware/FileSystem/ext2_resize.c",
+        "Firmware/FileSystem/ext2_check.c",
+        "Firmware/Network/wind_nic.c",
+        "Firmware/Network/net_arp.c",
+        "Firmware/Network/net_core.c",
+        "Firmware/Network/net_dhcp.c",
+        "Firmware/Network/net_dns.c",
+        "Firmware/Network/net_icmp.c",
+        "Firmware/Network/net_socket.c",
+        "Firmware/Network/net_tcp.c",
+        "Firmware/Network/net_udp.c"
+      ],
+      "asm_sources": [
+        "Examples/wdos/runtime/wdos_runtime.asm",
+        "Firmware/Disk/wind_disk.asm",
+        "Firmware/Keyboard/wind_kbd.asm",
+        "Firmware/RTC/wind_rtc.asm",
+        "Firmware/Network/wind_net_asm.asm"
+      ],
+      "main_source": "Examples/wdos/kernel/wdos_main.c",
+      "entry": "entry",
+      "stack_top": "0x500000",
+      "linker_script": "Examples/wdos/wdos.ld",
+      "output": "wdos.img"
+    },
+    {
+      "id": "firmware",
+      "kind": "firmware",
+      "required": [
+        "Firmware/BootLoader/msgboot.asm",
+        "Firmware/Keyboard/keyboard_firmware.asm"
+      ],
+      "outputs": [
+        {
+          "role": "bootloader",
+          "source": "Firmware/BootLoader/msgboot.asm",
+          "entry": "start",
+          "stem": "bootloader",
+          "suffix": ".img"
+        },
+        {
+          "role": "keyboard",
+          "source": "Firmware/Keyboard/keyboard_firmware.asm",
+          "entry": "entry",
+          "stem": "keyboard_firmware",
+          "suffix": ".img"
+        }
+      ]
+    },
+    {
+      "id": "programs",
+      "kind": "programs",
+      "required": [
+        "Examples/wdos/programs/hello.c",
+        "Examples/wdos/programs/status.c",
+        "Examples/wdos/programs/fault.c",
+        "Examples/wdos/runtime/app_crt0.asm",
+        "Lib/wind_io.asm",
+        "Examples/wdos/app.ld"
+      ],
+      "source_dir": "Examples/wdos/programs",
+      "source_glob": "*.c",
+      "crt0": "Examples/wdos/runtime/app_crt0.asm",
+      "runtime_libraries": [
+        "Lib/wind_io.asm"
+      ],
+      "linker_script": "Examples/wdos/app.ld",
+      "default_path": "/",
+      "default_suffix": ".img"
+    },
+    {
+      "id": "m2",
+      "kind": "m2",
+      "group": "toolchain",
+      "required": [
+        "Examples/wdos/runtime/m2_crt0.asm",
+        "Examples/wdos/m2.ld",
+        "Examples/wdos/app.ld",
+        ".repos/M2-Planet/M2libc/wind/libc-core.asm",
+        ".repos/M2-Planet/M2libc/wind/bootstrap.c",
+        ".repos/M2-Planet/M2libc/bootstrappable.c"
+      ],
+      "host_sources": [
+        ".repos/M2-Planet/M2libc/bootstrappable.c",
+        ".repos/M2-Planet/cc_reader.c",
+        ".repos/M2-Planet/cc_strings.c",
+        ".repos/M2-Planet/cc_types.c",
+        ".repos/M2-Planet/cc_emit.c",
+        ".repos/M2-Planet/cc_core.c",
+        ".repos/M2-Planet/cc_macro.c",
+        ".repos/M2-Planet/cc.c",
+        ".repos/M2-Planet/cc_globals.c"
+      ],
+      "guest_sources": [
+        ".repos/M2-Planet/cc.c",
+        ".repos/M2-Planet/cc_reader.c",
+        ".repos/M2-Planet/cc_strings.c",
+        ".repos/M2-Planet/cc_types.c",
+        ".repos/M2-Planet/cc_emit.c",
+        ".repos/M2-Planet/cc_core.c",
+        ".repos/M2-Planet/cc_macro.c",
+        ".repos/M2-Planet/cc_globals.c"
+      ],
+      "bootstrap_sources": [
+        ".repos/M2-Planet/M2libc/bootstrappable.c",
+        ".repos/M2-Planet/M2libc/wind/bootstrap.c"
+      ],
+      "libc_core": {
+        "source": ".repos/M2-Planet/M2libc/wind/libc-core.asm",
+        "artifact": "libc-core",
+        "default_path": "/",
+        "default_suffix": ".rwo"
+      },
+      "crt0": {
+        "source": "Examples/wdos/runtime/m2_crt0.asm",
+        "artifact": "m2_crt0",
+        "default_path": "/",
+        "default_suffix": ".rwo"
+      },
+      "linker_script": "Examples/wdos/m2.ld",
+      "output_stem": "m2",
+      "install_files": [
+        {
+          "source": "Examples/wdos/runtime/m2_crt0.asm",
+          "target": "/m2_crt0.asm"
+        },
+        {
+          "source": "Examples/wdos/m2.ld",
+          "target": "/m2.ld"
+        },
+        {
+          "source": "Examples/wdos/app.ld",
+          "target": "/app.ld"
+        }
+      ]
+    },
+    {
+      "id": "m2libc",
+      "kind": "stage_tree",
+      "group": "toolchain",
+      "requires_paths": [
+        ".repos/M2-Planet/M2libc"
+      ],
+      "required": [
+        ".repos/M2-Planet/M2libc/wind/libc-core.asm",
+        ".repos/M2-Planet/M2libc/wind/bootstrap.c",
+        ".repos/M2-Planet/M2libc/bootstrappable.c"
+      ],
+      "source": ".repos/M2-Planet/M2libc",
+      "target": "/m2libc",
+      "patterns": [
+        "*"
+      ],
+      "exclude_prefixes": [
+        "test"
+      ]
+    },
+    {
+      "id": "examples",
+      "kind": "stage_glob",
+      "group": "toolchain",
+      "required": [
+        "Examples/wdos/examples/hello.c",
+        "Examples/wdos/examples/tiny.c",
+        "Examples/wdos/examples/hello.lua",
+        "Examples/wdos/examples/hello.js"
+      ],
+      "source": "Examples/wdos/examples",
+      "target": "/examples",
+      "patterns": [
+        "*.c",
+        "*.lua",
+        "*.js"
+      ]
+    },
+    {
+      "id": "windasm",
+      "kind": "picolibc_tool",
+      "group": "toolchain",
+      "required": [],
+      "sources": [
+        "Assembler/source.c",
+        "Assembler/source_util.c",
+        "Assembler/assembler.c",
+        "Assembler/assembler_codegen.c",
+        "Assembler/assembler_parser.c",
+        "Assembler/assembler_directives.c",
+        "Assembler/assembler_system.c",
+        "Assembler/assembler_object.c",
+        "Assembler/main.c"
+      ],
+      "output_stem": "windasm"
+    },
+    {
+      "id": "windld",
+      "kind": "picolibc_tool",
+      "group": "toolchain",
+      "required": [],
+      "sources": [
+        "Linker/linker.c",
+        "Linker/linker_archive.c",
+        "Linker/linker_script.c",
+        "Linker/windld.c"
+      ],
+      "output_stem": "windld"
+    },
+    {
+      "id": "pico_hello",
+      "kind": "picolibc_tool",
+      "group": "toolchain",
+      "required": [],
+      "sources": [
+        "Examples/wdos/examples/hello.c"
+      ],
+      "output_stem": "pico_hello"
+    },
+    {
+      "id": "qbe",
+      "kind": "picolibc_tool",
+      "group": "toolchain",
+      "optional": true,
+      "requires_paths": [
+        ".repos/QBE/QBE"
+      ],
+      "required": [],
+      "common_flags": [
+        "-DDeftgt=T_wind",
+        "-I",
+        "$ROOT/.repos/QBE/QBE"
+      ],
+      "sources": [
+        ".repos/QBE/QBE/main.c",
+        ".repos/QBE/QBE/util.c",
+        ".repos/QBE/QBE/parse.c",
+        ".repos/QBE/QBE/abi.c",
+        ".repos/QBE/QBE/cfg.c",
+        ".repos/QBE/QBE/mem.c",
+        ".repos/QBE/QBE/ssa.c",
+        ".repos/QBE/QBE/alias.c",
+        ".repos/QBE/QBE/load.c",
+        ".repos/QBE/QBE/copy.c",
+        ".repos/QBE/QBE/fold.c",
+        ".repos/QBE/QBE/gvn.c",
+        ".repos/QBE/QBE/gcm.c",
+        ".repos/QBE/QBE/simpl.c",
+        ".repos/QBE/QBE/ifopt.c",
+        ".repos/QBE/QBE/live.c",
+        ".repos/QBE/QBE/spill.c",
+        ".repos/QBE/QBE/rega.c",
+        ".repos/QBE/QBE/emit.c",
+        ".repos/QBE/QBE/amd64/targ.c",
+        ".repos/QBE/QBE/amd64/sysv.c",
+        ".repos/QBE/QBE/amd64/isel.c",
+        ".repos/QBE/QBE/amd64/emit.c",
+        ".repos/QBE/QBE/amd64/winabi.c",
+        ".repos/QBE/QBE/arm64/targ.c",
+        ".repos/QBE/QBE/arm64/abi.c",
+        ".repos/QBE/QBE/arm64/isel.c",
+        ".repos/QBE/QBE/arm64/emit.c",
+        ".repos/QBE/QBE/rv64/targ.c",
+        ".repos/QBE/QBE/rv64/abi.c",
+        ".repos/QBE/QBE/rv64/isel.c",
+        ".repos/QBE/QBE/rv64/emit.c",
+        ".repos/QBE/QBE/wind/targ.c",
+        ".repos/QBE/QBE/wind/abi.c",
+        ".repos/QBE/QBE/wind/isel.c",
+        ".repos/QBE/QBE/wind/emit.c",
+        ".repos/QBE/QBE/wind/emitdat.c",
+        ".repos/QBE/QBE/wind/emitfin.c"
+      ],
+      "output_stem": "qbe"
+    },
+    {
+      "id": "cproc",
+      "kind": "picolibc_tool",
+      "group": "toolchain",
+      "optional": true,
+      "requires_paths": [
+        ".repos/QBE/CProc"
+      ],
+      "required": [],
+      "common_flags": [
+        "-DCPROC_DEFAULT_TARGET=\"wind\"",
+        "-I",
+        "$ROOT/.repos/QBE/CProc"
+      ],
+      "sources": [
+        ".repos/QBE/CProc/attr.c",
+        ".repos/QBE/CProc/decl.c",
+        ".repos/QBE/CProc/eval.c",
+        ".repos/QBE/CProc/expr.c",
+        ".repos/QBE/CProc/init.c",
+        ".repos/QBE/CProc/main.c",
+        ".repos/QBE/CProc/map.c",
+        ".repos/QBE/CProc/pp.c",
+        ".repos/QBE/CProc/ppdef.c",
+        ".repos/QBE/CProc/ppdir.c",
+        ".repos/QBE/CProc/ppexpr.c",
+        ".repos/QBE/CProc/scan.c",
+        ".repos/QBE/CProc/scope.c",
+        ".repos/QBE/CProc/stmt.c",
+        ".repos/QBE/CProc/targ.c",
+        ".repos/QBE/CProc/token.c",
+        ".repos/QBE/CProc/tree.c",
+        ".repos/QBE/CProc/type.c",
+        ".repos/QBE/CProc/utf.c",
+        ".repos/QBE/CProc/util.c",
+        ".repos/QBE/CProc/qbe.c"
+      ],
+      "output_stem": "cproc"
+    },
+    {
+      "id": "lua",
+      "kind": "picolibc_tool",
+      "group": "toolchain",
+      "optional": true,
+      "requires_paths": [
+        ".repos/lua"
+      ],
+      "required": [
+        ".repos/lua/onelua.c",
+        "Examples/wdos/lua/lua_app.c",
+        "Examples/wdos/lua/lua_socket.c"
+      ],
+      "common_flags": [
+        "-I",
+        "$ROOT/.repos/lua"
+      ],
+      "sources": [
+        {
+          "path": ".repos/lua/onelua.c",
+          "flags": [
+            "-DLUA_USE_JUMPTABLE=0",
+            "-DMAKE_LIB",
+            "-DluaL_openselectedlibs=luaL_openselectedlibs_stock"
+          ]
+        },
+        "Examples/wdos/lua/lua_app.c",
+        "Examples/wdos/lua/lua_socket.c"
+      ],
+      "output_stem": "lua",
+      "install_files": [
+        {
+          "source": "Examples/wdos/lua/lua_test.lua",
+          "target": "/lua_test.lua",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "id": "quickjs",
+      "kind": "picolibc_tool",
+      "group": "toolchain",
+      "optional": true,
+      "requires_paths": [
+        ".repos/quickjs"
+      ],
+      "required": [
+        "Examples/wdos/quickjs/wind_quickjs_preinclude.h",
+        "Examples/wdos/quickjs/wdos_quickjs_compat.c",
+        "Examples/wdos/quickjs/qjs.ld"
+      ],
+      "common_flags": [
+        "-I",
+        "$ROOT/.repos/quickjs",
+        "-I",
+        "$WDOS/quickjs",
+        "-D_GNU_SOURCE",
+        "-DCONFIG_VERSION=\"$VERSION\"",
+        "-D__EMSCRIPTEN__"
+      ],
+      "version_from": ".repos/quickjs/VERSION",
+      "default_version": "2026-06-04",
+      "sources": [
+        {
+          "path": ".repos/quickjs/quickjs.c",
+          "flags": [
+            "-D_WIN32",
+            "-include",
+            "$WDOS/quickjs/wind_quickjs_preinclude.h"
+          ]
+        },
+        ".repos/quickjs/quickjs-libc.c",
+        ".repos/quickjs/cutils.c",
+        ".repos/quickjs/dtoa.c",
+        ".repos/quickjs/libregexp.c",
+        ".repos/quickjs/libunicode.c",
+        ".repos/quickjs/qjs.c",
+        {
+          "path": ".repos/quickjs/repl.c",
+          "fallback": "Examples/wdos/quickjs/qjs_repl.c"
+        },
+        "Examples/wdos/quickjs/wdos_quickjs_compat.c"
+      ],
+      "linker_script": "Examples/wdos/quickjs/qjs.ld",
+      "output_stem": "qjs",
+      "artifact": "qjs",
+      "install_files": [
+        {
+          "source": "Examples/wdos/quickjs/qjs_test.js",
+          "target": "/qjs_test.js",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "id": "tree",
+      "kind": "picolibc_tool",
+      "group": "toolchain",
+      "required": [],
+      "sources": [
+        "Examples/wdos/tree/tree.c",
+        "Examples/wdos/tree/color.c",
+        "Examples/wdos/tree/pattern.c",
+        "Examples/wdos/tree/options.c",
+        "Examples/wdos/tree/util.c"
+      ],
+      "output_stem": "tree"
+    },
+    {
+      "id": "cproc_headers",
+      "kind": "stage_glob",
+      "group": "toolchain",
+      "requires_paths": [
+        "Examples/wdos/include/cproc"
+      ],
+      "required": [
+        "Examples/wdos/include/cproc/float.h",
+        "Examples/wdos/include/cproc/stdalign.h",
+        "Examples/wdos/include/cproc/stdarg.h",
+        "Examples/wdos/include/cproc/stdbool.h",
+        "Examples/wdos/include/cproc/stddef.h"
+      ],
+      "source": "Examples/wdos/include/cproc",
+      "target": "/cproc/include",
+      "patterns": [
+        "*"
+      ]
+    },
+    {
+      "id": "picolibc",
+      "kind": "picolibc",
+      "group": "toolchain",
+      "requires_paths": [
+        ".repos/picolibc"
+      ],
+      "required": [
+        ".repos/picolibc/scripts/cross-wind.txt",
+        ".repos/picolibc/scripts/windcc.py",
+        ".repos/picolibc/libc/machine/wind/softfloat.c",
+        ".repos/picolibc/libc/machine/wind/softfloat_core.c",
+        ".repos/picolibc/libc/machine/wind/multi3.c",
+        ".repos/picolibc/libos/semihost/machine/wind/wind_io.c",
+        ".repos/picolibc/libos/semihost/machine/wind/wind_os.c",
+        ".repos/picolibc/libos/semihost/machine/wind/wind_close.c",
+        ".repos/picolibc/libos/semihost/machine/wind/wind_socket.c",
+        ".repos/picolibc/libos/semihost/machine/wind/meson.build",
+        "Examples/wdos/libc/wdos_picolibc.c",
+        "Examples/wdos/libc/wdos_socket.c",
+        "Examples/wdos/libc/wdos_multi3.c",
+        "Examples/wdos/libc/wdos_start.asm",
+        "Examples/wdos/libc/wdos_picolibc.ld"
+      ],
+      "meson_options": [
+        "-Dmultilib=false",
+        "-Dtests=false",
+        "-Dthread-local-storage=false",
+        "-Datomic-ungetc=false",
+        "-Derrno-function=false",
+        "-Dsemihost=true",
+        "-Dos-fallback=true",
+        "-Dformat-default=double",
+        "-Dio-long-long=true",
+        "-Dio-c99-formats=true",
+        "-Dio-float-exact=true",
+        "-Dpicolibc-export=false"
+      ],
+      "platform_path": "/picolibc",
+      "platform_suffix": ".rwo",
+      "platform_sources": [
+        {
+          "source": "Examples/wdos/libc/wdos_picolibc.c",
+          "artifact": "wdos_picolibc"
+        },
+        {
+          "source": "Examples/wdos/libc/wdos_socket.c",
+          "artifact": "wdos_socket"
+        },
+        {
+          "source": "Examples/wdos/libc/wdos_multi3.c",
+          "artifact": "wdos_multi3"
+        },
+        {
+          "source": "Examples/wdos/libc/wdos_start.asm",
+          "artifact": "wdos_start"
+        }
+      ],
+      "archives": [
+        {
+          "host": "libc.a",
+          "artifact": "libc",
+          "stem": "libc",
+          "path": "/picolibc",
+          "suffix": ".a"
+        },
+        {
+          "host": "libos/fallback/libos-fallback.a",
+          "artifact": "libos-fallback",
+          "stem": "libos-fallback",
+          "path": "/picolibc",
+          "suffix": ".a"
+        }
+      ],
+      "include_trees": [
+        {
+          "source": ".repos/picolibc/libc/include",
+          "target": "/picolibc/include",
+          "patterns": [
+            "*.h"
+          ]
+        }
+      ],
+      "extra_installs": [
+        {
+          "build_file": "picolibc.h",
+          "target": "/picolibc/include/picolibc.h"
+        },
+        {
+          "source": "Examples/wdos/libc/wdos_picolibc.ld",
+          "target": "/picolibc/wdos_picolibc.ld"
+        }
+      ]
+    }
+  ]
+}

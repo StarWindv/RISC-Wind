@@ -29,8 +29,9 @@ long entry(void) {
 ```
 
 `build.py` 会编译 `programs/*.c`, 与 `app_crt0.rwo`、`wind_io.rwo` 一起按 `app.ld` 链接为 `<name>.img`,
-再通过 `wdos_mkimage --file` 放入卷根目录. 添加新程序只需把 `.c` 放进 `Examples/wdos/programs/` 并重新运行 `build.py`;
-运行已有 wdos 镜像时可用 `wdos_put` 追加程序.
+再通过 `wdos_mkimage --file` 放入卷根目录 (默认 `/`、后缀 `.img`). 添加新程序只需把 `.c` 放进 `Examples/wdos/programs/`
+并重新运行 `build.py`; 如需改变镜像内目录或后缀, 可用 `--config` 的 `layout.programs.<name>` 覆盖,
+详见 [构建清单与布局配置](build-config.md). 运行已有 wdos 镜像时可用 `wdos_put` 追加程序.
 
 ## 系统调用与运行库
 
