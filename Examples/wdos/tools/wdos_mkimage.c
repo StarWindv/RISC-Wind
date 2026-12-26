@@ -15,12 +15,23 @@ struct AddFile {
     const char *dos_path;
 };
 
+struct PortMapEntry {
+    uint8_t protocol;
+    uint16_t host_port;
+    uint16_t guest_port;
+    uint32_t guest_ip;
+};
+
 static void print_usage(const char *program) {
     fprintf(stderr,
         "usage: %s -o <out-dir> --dos <wdos.img> --bootloader <bootloader.img>\n"
         "       [--keyboard <firmware.img>] [--memory-size <bytes>]\n"
         "       [--volume-blocks <blocks>] [--volume-label <name>]\n"
-        "       [--mmio-base <address>] [--file <host-file> <dos-path>]...\n",
+        "       [--mmio-base <address>] [--nic-backend none|loopback|udp-vnet|nat]\n"
+        "       [--nic-mac <mac>] [--nat-guest-ip <ip>] [--nat-gateway-ip <ip>]\n"
+        "       [--nat-netmask <netmask>] [--nat-dns-ip <ip>] [--nat-dns-port <port>]\n"
+        "       [--port-map <proto:host_port:guest_port[:guest_ip]>]...\n"
+        "       [--file <host-file> <dos-path>]...\n",
         program);
 }
 
@@ -34,6 +45,129 @@ static bool parse_u64(const char *text, uint64_t *value_out) {
     return true;
 }
 
+static bool parse_ipv4(const char *text, uint32_t *ip_out) {
+    uint32_t result = 0;
+    const char *cursor = text;
+    for (unsigned int part = 0; part < 4; part++) {
+        if (*cursor < '0' || *cursor > '9') {
+            return false;
+        }
+        unsigned int value = 0;
+        while (*cursor >= '0' && *cursor <= '9') {
+            value = value * 10U + (unsigned int)(*cursor - '0');
+            if (value > 255U) {
+                return false;
+            }
+            cursor++;
+        }
+        result = (result << 8) | value;
+        if (part < 3) {
+            if (*cursor != '.') {
+                return false;
+            }
+            cursor++;
+        }
+    }
+    if (*cursor != '\0') {
+        return false;
+    }
+    *ip_out = result;
+    return true;
+}
+
+static bool parse_mac(const char *text, uint64_t *mac_out) {
+    uint64_t mac = 0;
+    const char *cursor = text;
+    for (unsigned int part = 0; part < 6; part++) {
+        unsigned int value = 0;
+        unsigned int digits = 0;
+        while (*cursor != '\0' && *cursor != ':') {
+            char character = *cursor;
+            unsigned int nibble = 0;
+            if (character >= '0' && character <= '9') {
+                nibble = (unsigned int)(character - '0');
+            } else if (character >= 'a' && character <= 'f') {
+                nibble = (unsigned int)(character - 'a') + 10U;
+            } else if (character >= 'A' && character <= 'F') {
+                nibble = (unsigned int)(character - 'A') + 10U;
+            } else {
+                return false;
+            }
+            value = (value << 4) | nibble;
+            digits++;
+            cursor++;
+            if (digits > 2) {
+                return false;
+            }
+        }
+        if (digits == 0) {
+            return false;
+        }
+        mac = (mac << 8) | value;
+        if (part < 5) {
+            if (*cursor != ':') {
+                return false;
+            }
+            cursor++;
+        }
+    }
+    if (*cursor != '\0') {
+        return false;
+    }
+    *mac_out = mac;
+    return true;
+}
+
+static bool parse_port_map(const char *text, struct PortMapEntry *entry) {
+    char buffer[128];
+    size_t length = strlen(text);
+    if (length == 0 || length >= sizeof(buffer)) {
+        return false;
+    }
+    memcpy(buffer, text, length + 1);
+    char *fields[4];
+    int field_count = 0;
+    char *cursor = buffer;
+    fields[field_count++] = cursor;
+    while (*cursor != '\0' && field_count < 4) {
+        if (*cursor == ':') {
+            *cursor = '\0';
+            fields[field_count++] = cursor + 1;
+        }
+        cursor++;
+    }
+    if (field_count < 3 || field_count > 4) {
+        return false;
+    }
+    if (strcmp(fields[0], "tcp") == 0) {
+        entry->protocol = 1;
+    } else if (strcmp(fields[0], "udp") == 0) {
+        entry->protocol = 2;
+    } else {
+        return false;
+    }
+    uint64_t host_port = 0;
+    uint64_t guest_port = 0;
+    if (!parse_u64(fields[1], &host_port) || !parse_u64(fields[2], &guest_port)
+        || host_port == 0 || host_port > 65535 || guest_port == 0 || guest_port > 65535) {
+        return false;
+    }
+    entry->host_port = (uint16_t)host_port;
+    entry->guest_port = (uint16_t)guest_port;
+    entry->guest_ip = 0;
+    if (field_count == 4) {
+        if (!parse_ipv4(fields[3], &entry->guest_ip) || entry->guest_ip == 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void write_le16(uint8_t *destination, uint16_t value) {
+    destination[0] = (uint8_t)(value & 0xFFU);
+    destination[1] = (uint8_t)(value >> 8);
+}
+
 int main(int argc, char **argv) {
     const char *output_directory = NULL;
     const char *dos_image = NULL;
@@ -43,6 +177,15 @@ int main(int argc, char **argv) {
     uint64_t memory_size = DEFAULT_MEMORY_SIZE;
     uint64_t volume_blocks = DEFAULT_VOLUME_BLOCKS;
     uint64_t mmio_base = DEFAULT_MMIO_BASE;
+    uint64_t nic_backend = 0;
+    uint64_t nic_mac = 0;
+    uint32_t nat_guest_ip = 0;
+    uint32_t nat_gateway_ip = 0;
+    uint32_t nat_netmask = 0;
+    uint32_t nat_dns_ip = 0;
+    uint16_t nat_dns_port = 0;
+    struct PortMapEntry port_maps[16];
+    int port_map_count = 0;
     struct AddFile files[MAX_FILES];
     int file_count = 0;
 
@@ -73,6 +216,59 @@ int main(int argc, char **argv) {
                 print_usage(argv[0]);
                 return 1;
             }
+        } else if (strcmp(argument, "--nic-backend") == 0 && index + 1 < argc) {
+            const char *backend = argv[++index];
+            if (strcmp(backend, "none") == 0) {
+                nic_backend = 0;
+            } else if (strcmp(backend, "loopback") == 0) {
+                nic_backend = 1;
+            } else if (strcmp(backend, "udp-vnet") == 0) {
+                nic_backend = 2;
+            } else if (strcmp(backend, "nat") == 0) {
+                nic_backend = 3;
+            } else {
+                fprintf(stderr, "wdos_mkimage: invalid NIC backend '%s'\n", backend);
+                return 1;
+            }
+        } else if (strcmp(argument, "--nic-mac") == 0 && index + 1 < argc) {
+            if (!parse_mac(argv[++index], &nic_mac)) {
+                fprintf(stderr, "wdos_mkimage: invalid NIC MAC address\n");
+                return 1;
+            }
+        } else if (strcmp(argument, "--nat-guest-ip") == 0 && index + 1 < argc) {
+            if (!parse_ipv4(argv[++index], &nat_guest_ip)) {
+                print_usage(argv[0]);
+                return 1;
+            }
+        } else if (strcmp(argument, "--nat-gateway-ip") == 0 && index + 1 < argc) {
+            if (!parse_ipv4(argv[++index], &nat_gateway_ip)) {
+                print_usage(argv[0]);
+                return 1;
+            }
+        } else if (strcmp(argument, "--nat-netmask") == 0 && index + 1 < argc) {
+            if (!parse_ipv4(argv[++index], &nat_netmask)) {
+                print_usage(argv[0]);
+                return 1;
+            }
+        } else if (strcmp(argument, "--nat-dns-ip") == 0 && index + 1 < argc) {
+            if (!parse_ipv4(argv[++index], &nat_dns_ip)) {
+                print_usage(argv[0]);
+                return 1;
+            }
+        } else if (strcmp(argument, "--nat-dns-port") == 0 && index + 1 < argc) {
+            uint64_t port = 0;
+            if (!parse_u64(argv[++index], &port) || port > 65535) {
+                print_usage(argv[0]);
+                return 1;
+            }
+            nat_dns_port = (uint16_t)port;
+        } else if (strcmp(argument, "--port-map") == 0 && index + 1 < argc) {
+            if (port_map_count >= 16
+                || !parse_port_map(argv[++index], &port_maps[port_map_count])) {
+                fprintf(stderr, "wdos_mkimage: invalid port mapping\n");
+                return 1;
+            }
+            port_map_count++;
         } else if (strcmp(argument, "--file") == 0 && index + 2 < argc) {
             if (file_count >= MAX_FILES) {
                 fprintf(stderr, "wdos_mkimage: too many --file entries\n");
@@ -216,6 +412,20 @@ int main(int argc, char **argv) {
         memcpy(config + 0x420, keyboard_image, keyboard_length);
     }
     wdos_host_write_le64(config + 0x620, mmio_base);
+    wdos_host_write_le64(config + 0x630, nic_backend);
+    wdos_host_write_le64(config + 0x638, nic_mac);
+    wdos_host_write_le64(config + 0x640, nat_guest_ip);
+    wdos_host_write_le64(config + 0x648, nat_gateway_ip);
+    wdos_host_write_le64(config + 0x650, nat_netmask);
+    wdos_host_write_le64(config + 0x658, nat_dns_ip);
+    wdos_host_write_le64(config + 0x660, nat_dns_port);
+    for (int index = 0; index < port_map_count; index++) {
+        uint8_t *entry = config + 0x6A0 + index * 16;
+        entry[0] = port_maps[index].protocol;
+        write_le16(entry + 2, port_maps[index].host_port);
+        write_le16(entry + 4, port_maps[index].guest_port);
+        wdos_host_write_le32(entry + 8, port_maps[index].guest_ip);
+    }
     FILE *config_file = fopen(config_path, "wb");
     bool config_ok = config_file != NULL && fwrite(config, 1, sizeof(config), config_file) == sizeof(config);
     if (config_file != NULL) {

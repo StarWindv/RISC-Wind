@@ -25,6 +25,10 @@ static void booter_report(const char *format, ...) {
     }
 }
 
+static uint16_t read_le16(const uint8_t *source) {
+    return (uint16_t)((uint16_t)source[0] | ((uint16_t)source[1] << 8));
+}
+
 static uint32_t read_le32(const uint8_t *source) {
     return (uint32_t)source[0]
         | ((uint32_t)source[1] << 8)
@@ -141,11 +145,89 @@ bool booter_load_config(const char *config_path, BootConfig_t *config) {
         return false;
     }
 
+    uint64_t nic_backend = read_le64(bytes + BOOT_CONFIG_OFFSET_NIC_BACKEND);
+    if (nic_backend > BOOT_NIC_BACKEND_NAT) {
+        booter_report("[Booter] Invalid NIC backend\n");
+        return false;
+    }
+    uint64_t nic_mac = read_le64(bytes + BOOT_CONFIG_OFFSET_NIC_MAC);
+    if (nic_mac > 0xFFFFFFFFFFFFULL) {
+        booter_report("[Booter] Invalid NIC MAC address\n");
+        return false;
+    }
+    if (nic_mac == 0) {
+        nic_mac = BOOT_NIC_DEFAULT_MAC;
+    } else if ((((nic_mac >> 40) & 0xFFULL) & 1ULL) != 0) {
+        booter_report("[Booter] NIC MAC address must be unicast\n");
+        return false;
+    }
+
+    uint64_t nat_guest_ip = read_le64(bytes + BOOT_CONFIG_OFFSET_NAT_GUEST_IP);
+    uint64_t nat_gateway_ip = read_le64(bytes + BOOT_CONFIG_OFFSET_NAT_GATEWAY_IP);
+    uint64_t nat_netmask = read_le64(bytes + BOOT_CONFIG_OFFSET_NAT_NETMASK);
+    uint64_t nat_dns_ip = read_le64(bytes + BOOT_CONFIG_OFFSET_NAT_DNS_IP);
+    uint64_t nat_dns_port = read_le64(bytes + BOOT_CONFIG_OFFSET_NAT_DNS_PORT);
+    uint64_t vnet_bind_ip = read_le64(bytes + BOOT_CONFIG_OFFSET_VNET_BIND_IP);
+    uint64_t vnet_bind_port = read_le64(bytes + BOOT_CONFIG_OFFSET_VNET_BIND_PORT);
+    uint64_t vnet_peer_ip = read_le64(bytes + BOOT_CONFIG_OFFSET_VNET_PEER_IP);
+    uint64_t vnet_peer_port = read_le64(bytes + BOOT_CONFIG_OFFSET_VNET_PEER_PORT);
+    if (nat_guest_ip > 0xFFFFFFFFULL || nat_gateway_ip > 0xFFFFFFFFULL
+        || nat_netmask > 0xFFFFFFFFULL || nat_dns_ip > 0xFFFFFFFFULL
+        || vnet_bind_ip > 0xFFFFFFFFULL || vnet_peer_ip > 0xFFFFFFFFULL
+        || nat_dns_port > 0xFFFFULL || vnet_bind_port > 0xFFFFULL || vnet_peer_port > 0xFFFFULL) {
+        booter_report("[Booter] Invalid NIC parameter\n");
+        return false;
+    }
+
     memset(config, 0, sizeof(BootConfig_t));
     config->memory_size = memory_size;
     config->reset_vector = reset_vector;
     config->bootloader_load_address = bootloader_load_address;
     config->mmio_base = mmio_base;
+    config->nic_mac = nic_mac;
+    config->nic_backend = (uint32_t)nic_backend;
+    config->nat_guest_ip = nat_guest_ip == 0 ? BOOT_NAT_DEFAULT_GUEST_IP : (uint32_t)nat_guest_ip;
+    config->nat_gateway_ip = nat_gateway_ip == 0 ? BOOT_NAT_DEFAULT_GATEWAY_IP : (uint32_t)nat_gateway_ip;
+    config->nat_netmask = nat_netmask == 0 ? BOOT_NAT_DEFAULT_NETMASK : (uint32_t)nat_netmask;
+    config->nat_dns_ip = (uint32_t)nat_dns_ip;
+    config->nat_dns_port = nat_dns_port == 0 ? BOOT_NAT_DEFAULT_DNS_PORT : (uint16_t)nat_dns_port;
+    config->vnet_bind_ip = vnet_bind_ip == 0 ? BOOT_VNET_DEFAULT_BIND_IP : (uint32_t)vnet_bind_ip;
+    config->vnet_bind_port = (uint16_t)vnet_bind_port;
+    config->vnet_peer_ip = (uint32_t)vnet_peer_ip;
+    config->vnet_peer_port = (uint16_t)vnet_peer_port;
+    for (uint32_t index = 0; index < BOOT_PORT_MAP_CAPACITY; index++) {
+        const uint8_t *entry = bytes + BOOT_CONFIG_OFFSET_PORT_MAP_TABLE + index * BOOT_PORT_MAP_ENTRY_SIZE;
+        uint8_t protocol = entry[0];
+        if (protocol == BOOT_PORT_MAPPING_NONE) {
+            continue;
+        }
+        if (protocol != BOOT_PORT_MAPPING_TCP && protocol != BOOT_PORT_MAPPING_UDP) {
+            booter_report("[Booter] Invalid NIC port mapping protocol\n");
+            return false;
+        }
+        uint16_t host_port = read_le16(entry + 2);
+        uint16_t guest_port = read_le16(entry + 4);
+        uint32_t guest_ip = read_le32(entry + 8);
+        if (host_port == 0 || guest_port == 0) {
+            booter_report("[Booter] Invalid NIC port mapping port\n");
+            return false;
+        }
+        if (guest_ip == 0) {
+            guest_ip = config->nat_guest_ip;
+        }
+        for (uint32_t previous = 0; previous < config->port_mapping_count; previous++) {
+            const BootPortMapping_t *existing = &config->port_mappings[previous];
+            if (existing->protocol == protocol && existing->host_port == host_port) {
+                booter_report("[Booter] Duplicate NIC port mapping\n");
+                return false;
+            }
+        }
+        BootPortMapping_t *mapping = &config->port_mappings[config->port_mapping_count++];
+        mapping->protocol = protocol;
+        mapping->host_port = host_port;
+        mapping->guest_port = guest_port;
+        mapping->guest_ip = guest_ip;
+    }
     memcpy(config->bootloader_path, path_bytes, BOOTLOADER_PATH_CAPACITY);
     memcpy(config->keyboard_firmware_path, keyboard_path_bytes, KEYBOARD_FIRMWARE_PATH_CAPACITY);
     return true;

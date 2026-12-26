@@ -126,6 +126,9 @@ int wdos_disk_probe(uint64_t *volume_start_block, uint64_t *volume_block_count, 
 // Program loader (wdos_loader.c): normalized must be an absolute path.
 int wdos_run_program(WdosShell *shell, const char *normalized, int argc, char **argv);
 
+// RTC-backed wall clock (wdos_time.c).
+void wdos_time_get(uint64_t *seconds, uint64_t *nanoseconds);
+
 // Program syscalls (wdos_syscall.c).
 void wdos_syscalls_begin(WdosShell *shell, uint64_t heap_base);
 void wdos_syscalls_end(void);

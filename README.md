@@ -57,8 +57,8 @@ ISA、指令编码与系统机制的精确定义见 [`arch-guide.md`](arch-guide
 - **16 个通用/具名寄存器**: 没有硬连线零寄存器, ALU 不隐式修改标志位. 
 - **Load/Store 架构**: 运算只在寄存器间进行, 访存由专用指令完成. 
 - **64 位小端序内存**: 数据访存以 8 字节对齐访问, MMIO 同样通过 64-bit 访问; 物理地址空间为完整 64-bit, 内存按 4 KiB 页稀疏分配. 
-- **Supervisor / User 两级特权**: 支持 CSR、异常向量表、`ERET`、定时器/磁盘/软件/键盘中断. 
-- **MMIO 外设**: 终端、时钟、MMU 配置设备、中断控制器、带可替换 Wind MCU 固件的键盘控制器; MMIO 基址可由配置调整. 
+- **Supervisor / User 两级特权**: 支持 CSR、异常向量表、`ERET`、定时器/磁盘/软件/键盘/RTC/网卡中断. 
+- **MMIO 外设**: 终端、时钟、MMU 配置设备、中断控制器、带可替换 Wind MCU 固件的键盘控制器、RTC 与网卡 (loopback / UDP 虚拟网线 / 用户态 NAT 后端); MMIO 基址可由配置调整. 
 - **完整工具链**: 汇编 → 可重定位目标 → 链接 → 镜像 → BootLoader/模拟器. 
 - **文件系统与磁盘操作系统**: 独立的 ext2 驱动与交互式 `wdos` (文件/目录管理、Shell 重定向与历史, 可直接加载运行磁盘上的 `RWINDIMG` 程序; 镜像内含 M2-Planet、CProc + QBE 编译器、Lua 解释器、guest `windasm`/`windld` 与 picolibc 头文件/库, 支持在 DOS 内直接编译并运行 C 程序与运行 Lua 脚本). 
 - **C 语言支持**: LLVM 18 后端将优化后的 LLVM IR 生成 WindAssembly, 支持标量整数/指针、控制流、函数调用、递归、结构体/数组和全局数据; 另提供 CProc + QBE Wind 后端, 可直接在 wdos 内编译链接 picolibc 程序. 
@@ -68,12 +68,12 @@ ISA、指令编码与系统机制的精确定义见 [`arch-guide.md`](arch-guide
 | 路径             | 内容                                                                                                                                                                                    |
 |------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `CPU/`           | CPU 核心、寄存器与译码、MMU、BooterLoader、模拟器入口                                                                                                                                   |
-| `Devices/`       | MMIO 总线、终端、时钟、中断控制器、键盘控制器与主机原始输入                                                                                                                             |
+| `Devices/`       | MMIO 总线、终端、时钟、RTC、中断控制器、键盘控制器、网卡及 (loopback/udp-vnet/NAT) 后端                                                                                                |
 | `SSD/`           | 文件模拟的 SSD 块设备与异步队列                                                                                                                                                         |
 | `Assembler/`     | WindAssembly 汇编器、镜像与可重定位目标输出                                                                                                                                             |
 | `Linker/`        | `windld` 链接器与 linker script 解析器                                                                                                                                                  |
 | `Image/`         | `RWINDIMG`/`RWINDOBJ` 格式定义与镜像文件读取                                                                                                                                            |
-| `Firmware/`      | 固件与驱动: `BootLoader/` (汇编版 BootLoader 及测试)、`Keyboard/` (键盘控制器固件与 `wind_kbd.asm`)、`FileSystem/` (独立 ext2 驱动与测试)、`Disk/` (`TRAP DISK` 驱动库 `wind_disk.asm`) |
+| `Firmware/`      | 固件与驱动: `BootLoader/`、`Keyboard/`、`FileSystem/` (ext2)、`Disk/` (`wind_disk.asm`)、`RTC/` (`wind_rtc.asm`、日历库与演示)、`Network/` (网卡驱动、TCP/IP 协议栈与 socket 库) |
 | `Lib/`           | 通用汇编库 `wind_macros.asm` 与终端 I/O 库 `wind_io.asm`                                                                                                                                |
 | `Examples/`      | 示例 (`fib30.asm`、`fib30.c`、`io_demo.c`、`kbd_demo.asm`、`kbd_echo.c`) 与磁盘操作系统 `wdos/` (内核、示例程序、guest 工具链与 Lua 移植、picolibc 平台层、宿主打包工具、测试)          |
 | `Compiler/`      | C ABI 文档与旧栈机式后端 `windllc`                                                                                                                                                      |
@@ -201,15 +201,16 @@ build/windasm.exe Firmware/Keyboard/keyboard_firmware.asm -o .temp/keyboard_firm
 
 ### 3. 准备配置文件和 SSD 镜像
 
-`config.bin` 固定 2048 字节, 记录内存大小、复位向量、BootLoader 装载地址和路径、可选的键盘控制器固件路径, 以及 MMIO 基址 `mmio_base`. 
+`config.bin` 固定 2048 字节, 记录内存大小、复位向量、BootLoader 装载地址和路径、可选的键盘控制器固件路径、MMIO 基址 `mmio_base`, 以及 NIC 后端/MAC/NAT 参数/入站端口映射表 (偏移 `0x630` 起, 详见 `arch-guide.md` 2.5).
 SSD 镜像的第 0 个 4 KiB 块是元数据块, 数据区从文件偏移 4096 开始; 用户程序镜像从 SSD
 逻辑块 0 (对应数据区起始位置) 开始存放. [这个 Python 脚本](./Scripts/make_runable_img.py)可以把任意 `RWINDIMG`
-打包成模拟器所需文件; 第 5 个参数可选地传入键盘固件镜像路径, 第 6 个参数可选地传入 `mmio_base` (0 表示默认 `0x10000000`):
+打包成模拟器所需文件; 第 5 个参数可选地传入键盘固件镜像路径, 第 6 个参数可选地传入 `mmio_base` (0 表示默认 `0x10000000`), 并通过 `--nic-backend`/`--dns-ip`/`--port-map` 等选项写入 NIC 配置 (默认 `--nic-backend nat`):
 
 ```powershell
 python scripts/make_runable_img.py .temp/hello.img .temp/bootloader.img .temp/run
 python scripts/make_runable_img.py .temp/hello.img .temp/bootloader.img .temp/run 0x100000 .temp/keyboard_firmware.img
 python scripts/make_runable_img.py .temp/hello.img .temp/bootloader.img .temp/run 0x100000 "" 0x200000000
+python scripts/make_runable_img.py .temp/net.img .temp/bootloader.img .temp/run 0x200000 "" 0 --port-map tcp:8080:80
 build/emulator.exe .temp/run/config.bin --disk .temp/run/ssd.img --max-steps 100000
 ```
 
@@ -296,6 +297,8 @@ BootLoader 和 guest 库都从 `0x18` 读取 MMIO 基址:
 | `+0x2000`     | MMU 配置              | `+0x00 START`、`+0x08 LENGTH`、`+0x10 PERMISSIONS`、`+0x18 COMMAND`、`+0x20 STATUS`、`+0x28 REGION_COUNT` |
 | `+0x3000`     | 中断控制器 `INTC`     | `+0x00 PENDING`、`+0x08 ENABLE`、`+0x10 CLEAR`、`+0x18 TRIGGER`                                           |
 | `+0x4000`     | 键盘控制器 `Keyboard` | `+0x00 DATA`、`+0x08 STATUS`、`+0x10 CONTROL`                                                             |
+| `+0x5000`     | RTC                   | `+0x00 DR`、`+0x08 MR`、`+0x10 LR`、`+0x18 CR`、`+0x20 IMSC`、`+0x28 RIS`、`+0x30 MIS`、`+0x38 ICR`    |
+| `+0x6000`     | 网卡 `NIC`            | `+0x00 MAC_ADDR`、`+0x08 CTRL`、`+0x10 STATUS`、`+0x18 ICR`、`+0x20 IMS`、`+0x28 IMC`、`+0x30 ICS`、`+0x38 ITR`、`+0x40 CAP`、`+0x200 队列块` |
 
 - **特权级**: Supervisor 与 User; 复位后为 Supervisor, BootLoader 拉起下一阶段后也仍为 Supervisor. 
   `STATUS.MODE` 只会被 trap (自动切到 Supervisor) 和 `ERET` (恢复为 `STATUS.PMODE`) 改变; 
@@ -312,7 +315,7 @@ BootLoader 和 guest 库都从 `0x18` 读取 MMIO 基址:
   等它扩展后, 在内核实现页表管理, 不然现在只能做慢速软件虚拟内存... 
 - **CSR**: `STATUS=0`、`EPC=1`、`CAUSE=2`、`FAULT_ADDR=3`、`VECTOR_BASE=4`、`SCRATCH=5`. 
 - **异常向量**: `1` 非法指令、`2` 内存访问异常、`3` MMIO 异常、`4` 磁盘错误、`5` `TRAP SOFT`; 
-  中断向量为 `16` Timer、`17` Disk、`18` Software、`19` Keyboard. 
+  中断向量为 `16` Timer、`17` Disk、`18` Software、`19` Keyboard、`20` RTC、`21` NIC. 
 - 发生 trap 时硬件只更新 CSR 并跳转到 `VECTOR_BASE + vector * 8` 指向的 handler; 
   不会自动压栈或切换栈, trap frame 由软件自行设计. 
 
@@ -440,6 +443,9 @@ SECTIONS {
 | [`Firmware/Keyboard/wind_kbd.md`](Firmware/Keyboard/wind_kbd.md) | 键盘控制器寄存器、raw 输入模式、固件替换与 `wind_kbd.asm` 驱动库                 |
 | [`Firmware/FileSystem/ext2.md`](Firmware/FileSystem/ext2.md)     | 独立 ext2 文件系统驱动: 块缓存、inode/目录/大文件、格式化与 fsck 检查            |
 | [`Firmware/Disk/wind_disk.md`](Firmware/Disk/wind_disk.md)       | `TRAP DISK` 的 C ABI 驱动库 `wind_disk.asm`                                      |
+| [`Firmware/RTC/wind_rtc.md`](Firmware/RTC/wind_rtc.md)           | RTC 驱动库 `wind_rtc.asm`、日历换算库与裸机演示                                   |
+| [`Firmware/Network/wind_nic.md`](Firmware/Network/wind_nic.md)   | 网卡驱动 (描述符环、缓冲区池、中断/轮询)                                          |
+| [`Firmware/Network/wind_net.md`](Firmware/Network/wind_net.md)   | Guest TCP/IP 协议栈与裸机 socket 库                                              |
 | [`Examples/wdos/wdos.md`](Examples/wdos/wdos.md)                 | wdos 磁盘操作系统: Shell 命令、程序模型、构建打包与测试                          |
 | [`Compiler/abi.md`](Compiler/abi.md)                             | C ABI、调用约定、栈布局、编译器流水线、支持范围与限制                            |
 | [`Compiler/llvm/README.md`](Compiler/llvm/README.md)             | LLVM 18 out-of-tree 后端的构建、选项、实现结构与使用示例                         |

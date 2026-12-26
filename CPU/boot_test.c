@@ -12,6 +12,8 @@
 #define TEST_BAD_KEYBOARD_CONFIG_PATH ".temp/boot_test_bad_keyboard_config.bin"
 #define TEST_MMIO_CONFIG_PATH ".temp/boot_test_mmio_config.bin"
 #define TEST_BAD_MMIO_CONFIG_PATH ".temp/boot_test_bad_mmio_config.bin"
+#define TEST_NIC_CONFIG_PATH ".temp/boot_test_nic_config.bin"
+#define TEST_BAD_NIC_CONFIG_PATH ".temp/boot_test_bad_nic_config.bin"
 #define TEST_LARGE_CONFIG_PATH ".temp/boot_test_large_config.bin"
 #define TEST_BOOTLOADER_PATH ".temp/boot_test_bootloader.bin"
 #define TEST_CUSTOM_MMIO_BASE 0x200000000ULL
@@ -35,6 +37,11 @@ static void test_check(bool condition, const char *description) {
         fprintf(stderr, "[FAIL] %s\n", description);
         failures++;
     }
+}
+
+static void write_le16(uint8_t *destination, uint16_t value) {
+    destination[0] = (uint8_t)(value);
+    destination[1] = (uint8_t)(value >> 8);
 }
 
 static void write_le32(uint8_t *destination, uint32_t value) {
@@ -107,6 +114,8 @@ int main(void) {
     remove(TEST_BAD_KEYBOARD_CONFIG_PATH);
     remove(TEST_MMIO_CONFIG_PATH);
     remove(TEST_BAD_MMIO_CONFIG_PATH);
+    remove(TEST_NIC_CONFIG_PATH);
+    remove(TEST_BAD_NIC_CONFIG_PATH);
     remove(TEST_LARGE_CONFIG_PATH);
     remove(TEST_BOOTLOADER_PATH);
 
@@ -214,6 +223,100 @@ int main(void) {
     test_check(
         !booter_load_config(TEST_BAD_KEYBOARD_CONFIG_PATH, &rejected_keyboard_config),
         "reject unterminated keyboard firmware path"
+    );
+
+    uint8_t nic_bytes[BOOT_CONFIG_SIZE];
+    memset(nic_bytes, 0, sizeof(nic_bytes));
+    write_le64(nic_bytes + BOOT_CONFIG_OFFSET_MEMORY_SIZE, TEST_MEMORY_SIZE);
+    write_le64(nic_bytes + BOOT_CONFIG_OFFSET_RESET_VECTOR, TEST_RESET_VECTOR);
+    write_le64(nic_bytes + BOOT_CONFIG_OFFSET_BOOTLOADER_LOAD_ADDRESS, TEST_BOOTLOADER_LOAD_ADDRESS);
+    memcpy(nic_bytes + BOOT_CONFIG_OFFSET_BOOTLOADER_PATH, TEST_BOOTLOADER_PATH, strlen(TEST_BOOTLOADER_PATH));
+    write_le64(nic_bytes + BOOT_CONFIG_OFFSET_NIC_BACKEND, BOOT_NIC_BACKEND_NAT);
+    write_le64(nic_bytes + BOOT_CONFIG_OFFSET_NIC_MAC, 0x020000000005ULL);
+    write_le64(nic_bytes + BOOT_CONFIG_OFFSET_NAT_GUEST_IP, 0xC0A84C0AULL);
+    write_le64(nic_bytes + BOOT_CONFIG_OFFSET_NAT_GATEWAY_IP, 0xC0A84C09ULL);
+    write_le64(nic_bytes + BOOT_CONFIG_OFFSET_NAT_NETMASK, 0xFFFFFC00ULL);
+    write_le64(nic_bytes + BOOT_CONFIG_OFFSET_NAT_DNS_IP, 0x7F000001ULL);
+    write_le64(nic_bytes + BOOT_CONFIG_OFFSET_NAT_DNS_PORT, 5353ULL);
+    write_le64(nic_bytes + BOOT_CONFIG_OFFSET_VNET_BIND_IP, 0x7F000001ULL);
+    write_le64(nic_bytes + BOOT_CONFIG_OFFSET_VNET_BIND_PORT, 40000ULL);
+    write_le64(nic_bytes + BOOT_CONFIG_OFFSET_VNET_PEER_IP, 0x7F000002ULL);
+    write_le64(nic_bytes + BOOT_CONFIG_OFFSET_VNET_PEER_PORT, 40001ULL);
+    uint8_t *port_entry = nic_bytes + BOOT_CONFIG_OFFSET_PORT_MAP_TABLE;
+    port_entry[0] = BOOT_PORT_MAPPING_TCP;
+    write_le16(port_entry + 2, 8080);
+    write_le16(port_entry + 4, 80);
+    write_le32(port_entry + 8, 0xC0A84C0AULL);
+    port_entry[16] = BOOT_PORT_MAPPING_UDP;
+    write_le16(port_entry + 18, 5353);
+    write_le16(port_entry + 20, 53);
+    test_check(
+        write_file(TEST_NIC_CONFIG_PATH, nic_bytes, sizeof(nic_bytes)),
+        "write config with NIC fields"
+    );
+    BootConfig_t nic_config;
+    test_check(
+        booter_load_config(TEST_NIC_CONFIG_PATH, &nic_config)
+            && nic_config.nic_backend == BOOT_NIC_BACKEND_NAT
+            && nic_config.nic_mac == 0x020000000005ULL
+            && nic_config.nat_guest_ip == 0xC0A84C0A
+            && nic_config.nat_gateway_ip == 0xC0A84C09
+            && nic_config.nat_netmask == 0xFFFFFC00U
+            && nic_config.nat_dns_ip == 0x7F000001
+            && nic_config.nat_dns_port == 5353
+            && nic_config.vnet_bind_ip == 0x7F000001
+            && nic_config.vnet_bind_port == 40000
+            && nic_config.vnet_peer_ip == 0x7F000002
+            && nic_config.vnet_peer_port == 40001
+            && nic_config.port_mapping_count == 2
+            && nic_config.port_mappings[0].protocol == BOOT_PORT_MAPPING_TCP
+            && nic_config.port_mappings[0].host_port == 8080
+            && nic_config.port_mappings[0].guest_port == 80
+            && nic_config.port_mappings[0].guest_ip == 0xC0A84C0A
+            && nic_config.port_mappings[1].protocol == BOOT_PORT_MAPPING_UDP
+            && nic_config.port_mappings[1].host_port == 5353
+            && nic_config.port_mappings[1].guest_port == 53
+            && nic_config.port_mappings[1].guest_ip == 0xC0A84C0A,
+        "NIC configuration fields and port mappings are parsed"
+    );
+    BootConfig_t default_nic_config;
+    test_check(
+        booter_load_config(TEST_CONFIG_PATH, &default_nic_config)
+            && default_nic_config.nic_backend == BOOT_NIC_BACKEND_NONE
+            && default_nic_config.nic_mac == BOOT_NIC_DEFAULT_MAC
+            && default_nic_config.nat_guest_ip == BOOT_NAT_DEFAULT_GUEST_IP
+            && default_nic_config.nat_gateway_ip == BOOT_NAT_DEFAULT_GATEWAY_IP
+            && default_nic_config.nat_netmask == BOOT_NAT_DEFAULT_NETMASK
+            && default_nic_config.nat_dns_port == BOOT_NAT_DEFAULT_DNS_PORT
+            && default_nic_config.port_mapping_count == 0,
+        "old configs default NIC fields"
+    );
+    memcpy(port_entry + 32, port_entry, 16);
+    test_check(
+        write_file(TEST_BAD_NIC_CONFIG_PATH, nic_bytes, sizeof(nic_bytes))
+            && !booter_load_config(TEST_BAD_NIC_CONFIG_PATH, &nic_config),
+        "reject duplicate NIC port mappings"
+    );
+    memset(port_entry + 32, 0, 16);
+    write_le64(nic_bytes + BOOT_CONFIG_OFFSET_NIC_MAC, 0x010000000001ULL);
+    test_check(
+        write_file(TEST_BAD_NIC_CONFIG_PATH, nic_bytes, sizeof(nic_bytes))
+            && !booter_load_config(TEST_BAD_NIC_CONFIG_PATH, &nic_config),
+        "reject multicast NIC MAC address"
+    );
+    write_le64(nic_bytes + BOOT_CONFIG_OFFSET_NIC_MAC, 0x020000000001ULL);
+    write_le64(nic_bytes + BOOT_CONFIG_OFFSET_NIC_BACKEND, 4);
+    test_check(
+        write_file(TEST_BAD_NIC_CONFIG_PATH, nic_bytes, sizeof(nic_bytes))
+            && !booter_load_config(TEST_BAD_NIC_CONFIG_PATH, &nic_config),
+        "reject unknown NIC backend"
+    );
+    write_le64(nic_bytes + BOOT_CONFIG_OFFSET_NIC_BACKEND, BOOT_NIC_BACKEND_NAT);
+    port_entry[0] = 3;
+    test_check(
+        write_file(TEST_BAD_NIC_CONFIG_PATH, nic_bytes, sizeof(nic_bytes))
+            && !booter_load_config(TEST_BAD_NIC_CONFIG_PATH, &nic_config),
+        "reject invalid NIC port mapping protocol"
     );
 
     CPU_t *cpu = booter_boot(&loader);
@@ -353,6 +456,8 @@ int main(void) {
     remove(TEST_BAD_KEYBOARD_CONFIG_PATH);
     remove(TEST_MMIO_CONFIG_PATH);
     remove(TEST_BAD_MMIO_CONFIG_PATH);
+    remove(TEST_NIC_CONFIG_PATH);
+    remove(TEST_BAD_NIC_CONFIG_PATH);
     remove(TEST_LARGE_CONFIG_PATH);
     remove(TEST_BOOTLOADER_PATH);
 

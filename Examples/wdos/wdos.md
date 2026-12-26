@@ -142,6 +142,23 @@ wdos 程序是普通的 `RWINDIMG` 镜像, 与其它 Wind 程序相同, 但约�
 | 8      | `ftruncate` | 修改已打开文件的长度 (`arg0`=fd, `arg1`=新长度)        |
 | 9      | `ioctl`     | 终端控制 (`arg0`=fd, `arg1`=请求, `arg2`=参数)         |
 | 10     | `rename`    | 重命名/移动文件或目录 (`arg0`=oldpath, `arg1`=newpath) |
+| 11     | `stat`      | 查询路径元数据 (`arg0`=path, `arg1`=`WdosFileStat*`)    |
+| 12     | `readdir`   | 读取目录项 (`arg0`=inode, `arg1`=index, `arg2`=`WdosDirEntry*`) |
+| 13     | `time`      | 读取 RTC 墙上时间 (`arg0`=`WdosTime* {seconds, nanoseconds}`) |
+| 14     | `socket`    | 创建 socket (`arg0`=`WDOS_SOCK_STREAM/DGRAM`), 返回 `1000+fd` |
+| 15     | `bind`      | 绑定 (`arg0`=fd, `arg1`=ip, `arg2`=port)                |
+| 16     | `listen`    | 监听 (`arg0`=fd, `arg1`=backlog)                        |
+| 17     | `accept`    | 阻塞接受 (`arg0`=fd, `arg1`=uint64 ip 指针, `arg2`=uint64 port 指针) |
+| 18     | `connect`   | 连接 (`arg0`=fd, `arg1`=ip, `arg2`=port)                |
+| 19     | `send`      | 发送 (`arg0`=fd, `arg1`=buffer, `arg2`=length)          |
+| 20     | `recv`      | 接收 (`arg0`=fd, `arg1`=buffer, `arg2`=length)          |
+| 21     | `sendto`    | UDP 发送 (`arg0`=fd, `arg1`=buffer, `arg2`=length, `arg3`=ip, `arg4`=port) |
+| 22     | `recvfrom`  | UDP 接收 (`arg0`=fd, `arg1`=buffer, `arg2`=length, `arg3`=ip 指针, `arg4`=port 指针) |
+
+socket fd 使用 `WDOS_SOCKET_FD_BASE (1000)` 起的编号, 与文件 fd 不冲突; `close` 同时接受文件与
+socket fd. 首次 socket 调用会在内核中初始化网卡驱动并自动完成 DHCP; `time` syscall 返回基于
+RTC `DR` 与时钟秒内相位计算的 UTC 时间, picolibc `gettimeofday`/`time` 已接入该实现, 网络协议栈
+具体行为见 `Firmware/Network/wind_net.md`.
 
 终端 `ioctl` 请求与打包格式定义在 `include/wdos_abi.h`: `GET_TERMIOS` 返回和
 `SET_TERMIOS` 接受 `flags | (VMIN << 8) | (VTIME << 16)`, 其中 `flags` 包含
@@ -360,6 +377,11 @@ build/wdos_get.exe .temp/out/ssd.img /work/note.txt .temp/note.txt
 # 原地扩大已有 SSD 镜像内的 ext2 卷
 build/wdos_resize.exe .temp/out/ssd.img 16384
 ```
+
+`wdos_mkimage` 与 `build.py` 支持 `--nic-backend none|loopback|udp-vnet|nat`、`--nic-mac`、
+`--nat-guest-ip`/`--nat-gateway-ip`/`--nat-netmask`/`--nat-dns-ip`/`--nat-dns-port` 与可重复的
+`--port-map proto:host_port:guest_port[:guest_ip]`, 直接写入 `config.bin` 的 NIC 配置区 (见
+`arch-guide.md` 2.5); 默认不启用 NIC 后端, 使用 `--nic-backend nat` 时模拟器启动网卡 NAT 后端.
 
 `wdos_mkimage` 的 `--volume-blocks` 必须与镜像中 ext2 卷自身的块数独立配置:
 镜像只负责把 DOS 镜像放在块 0, 卷起始块由镜像实际占用块数自动决定, wdos 运行时同样通过读取

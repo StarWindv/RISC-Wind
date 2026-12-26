@@ -44,8 +44,25 @@ add_library(devices STATIC
     Devices/mmio.c
     Devices/terminal.c
     Devices/clock.c
+    Devices/rtc.c
     Devices/interrupt_controller.c
+    Devices/nic.c
+    Devices/nic_tx.c
+    Devices/nic_rx.c
+    Devices/nic_proto.c
 )
+
+add_library(nic_backends STATIC
+    Devices/nic_backend.c
+    Devices/nic_backend_loopback.c
+    Devices/nic_backend_vnet.c
+    Devices/nic_nat.c
+    Devices/nic_nat_util.c
+    Devices/nic_nat_udp.c
+    Devices/nic_nat_tcp.c
+    Devices/nic_nat_icmp.c
+)
+target_link_libraries(nic_backends PUBLIC devices ws2_32 iphlpapi)
 
 add_library(image_support STATIC
     Image/image_file.c
@@ -147,7 +164,7 @@ target_link_libraries(io_test PRIVATE assembler_core cpu_core)
 add_test(NAME io_test COMMAND io_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
 add_executable(emulator CPU/main.c)
-target_link_libraries(emulator PRIVATE cpu_core storage_ssd keyboard_controller)
+target_link_libraries(emulator PRIVATE cpu_core storage_ssd keyboard_controller nic_backends)
 if(WIND_ENABLE_JIT)
     target_compile_definitions(emulator PRIVATE WIND_ENABLE_JIT=1)
     target_link_libraries(emulator PRIVATE cpu_jit)
@@ -163,6 +180,21 @@ add_test(NAME ssd_test COMMAND ssd_test .temp/ssd_test_image.bin WORKING_DIRECTO
 add_executable(device_test Devices/device_test.c)
 target_link_libraries(device_test PRIVATE cpu_core)
 add_test(NAME device_test COMMAND device_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(rtc_test Devices/rtc_test.c)
+target_link_libraries(rtc_test PRIVATE cpu_core)
+add_test(NAME rtc_test COMMAND rtc_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(nic_test Devices/nic_test.c)
+target_link_libraries(nic_test PRIVATE cpu_core nic_backends)
+add_test(NAME nic_test COMMAND nic_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(nic_nat_test Devices/nic_nat_test.c Devices/nic_nat_tcp_test.c)
+target_link_libraries(nic_nat_test PRIVATE cpu_core nic_backends)
+add_test(NAME nic_nat_test COMMAND nic_nat_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(rtc_time_test Firmware/RTC/rtc_time_test.c Firmware/RTC/rtc_time.c)
+add_test(NAME rtc_time_test COMMAND rtc_time_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
 add_executable(cpu_test CPU/cpu_test.c)
 target_link_libraries(cpu_test PRIVATE cpu_core)
@@ -286,4 +318,39 @@ if(EXISTS "${LLVM_C_INCLUDE_DIR}/llvm-c/Core.h" AND EXISTS "${LLVM_C_LIBRARY}")
     endif()
 else()
     message(STATUS "LLVM C API not found; skipping windllc target (set -DLLVM_ROOT=... or LLVM_C_INCLUDE_DIR/LLVM_C_LIBRARY)")
+endif()
+
+find_program(WIND_GUEST_PYTHON NAMES python python3)
+if(WIND_GUEST_PYTHON AND WIND_CLANG AND EXISTS "${WIND_LLVM_WINDLLC}")
+    add_test(NAME rtc_demo_test COMMAND "${WIND_GUEST_PYTHON}"
+        "${CMAKE_SOURCE_DIR}/Firmware/RTC/run_rtc_demo_test.py"
+        --root "${CMAKE_SOURCE_DIR}"
+        --clang "${WIND_CLANG}"
+        --windllc "${WIND_LLVM_WINDLLC}"
+        --windasm "$<TARGET_FILE:windasm>"
+        --windld "$<TARGET_FILE:windld>"
+        --emulator "$<TARGET_FILE:emulator>"
+    )
+    add_test(NAME network_demo_test COMMAND "${WIND_GUEST_PYTHON}"
+        "${CMAKE_SOURCE_DIR}/Firmware/Network/run_network_test.py"
+        --root "${CMAKE_SOURCE_DIR}"
+        --clang "${WIND_CLANG}"
+        --windllc "${WIND_LLVM_WINDLLC}"
+        --windasm "$<TARGET_FILE:windasm>"
+        --windld "$<TARGET_FILE:windld>"
+        --emulator "$<TARGET_FILE:emulator>"
+    )
+    add_test(NAME wdos_network_test COMMAND "${WIND_GUEST_PYTHON}"
+        "${CMAKE_SOURCE_DIR}/Examples/wdos/tests/run_wdos_network_test.py"
+        --root "${CMAKE_SOURCE_DIR}"
+        --clang "${WIND_CLANG}"
+        --windllc "${WIND_LLVM_WINDLLC}"
+        --windasm "$<TARGET_FILE:windasm>"
+        --windld "$<TARGET_FILE:windld>"
+        --emulator "$<TARGET_FILE:emulator>"
+        --wdos-mkimage "$<TARGET_FILE:wdos_mkimage>"
+        --wdos-put "$<TARGET_FILE:wdos_put>"
+    )
+else()
+    message(STATUS "skipping guest firmware integration tests (need python, clang and windllc-llvm)")
 endif()

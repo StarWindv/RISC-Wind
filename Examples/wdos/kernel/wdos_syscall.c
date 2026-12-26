@@ -1,6 +1,7 @@
 #include "wdos.h"
 #include "wdos_lib.h"
 #include "../include/wdos_abi.h"
+#include "../../../Firmware/Network/wind_net.h"
 
 #define WDOS_MAX_PROGRAM_FILES 16
 #define WDOS_FIRST_FILE_DESCRIPTOR 3
@@ -59,6 +60,7 @@ static void close_all_files(void) {
 void wdos_syscalls_begin(WdosShell *shell, uint64_t heap_base) {
     active_shell = shell;
     close_all_files();
+    wind_net_reset_sockets();
     wdos_console_reset_terminal();
     uint64_t limit = shell->memory_size > WDOS_PROGRAM_STACK_RESERVE
         ? shell->memory_size - WDOS_PROGRAM_STACK_RESERVE
@@ -73,6 +75,10 @@ void wdos_syscalls_begin(WdosShell *shell, uint64_t heap_base) {
 
 void wdos_syscalls_end(void) {
     close_all_files();
+    for (int index = 0; index < WIND_NET_MAX_SOCKETS; index++) {
+        wind_socket_close(index);
+    }
+    wind_net_reset_sockets();
     wdos_console_reset_terminal();
     active_shell = NULL;
 }
@@ -259,7 +265,215 @@ static long syscall_write(uint64_t fd, uint64_t buffer_address, uint64_t count) 
     return (long)written;
 }
 
+static long wdos_net_error(int error) {
+    switch (error) {
+        case WIND_NET_OK:
+            return 0;
+        case WIND_NET_ERR_INVALID:
+            return -WDOS_EINVAL;
+        case WIND_NET_ERR_NO_SPACE:
+            return -WDOS_ENOMEM;
+        case WIND_NET_ERR_TIMEOUT:
+            return -WDOS_ETIMEDOUT;
+        case WIND_NET_ERR_REFUSED:
+            return -WDOS_ECONNREFUSED;
+        case WIND_NET_ERR_RESET:
+            return -WDOS_ECONNRESET;
+        case WIND_NET_ERR_NETWORK:
+            return -WDOS_ENETUNREACH;
+        case WIND_NET_ERR_IN_USE:
+            return -WDOS_EADDRINUSE;
+        case WIND_NET_ERR_NOT_CONNECTED:
+            return -WDOS_ENOTCONN;
+        case WIND_NET_ERR_AGAIN:
+            return -WDOS_EAGAIN;
+        case WIND_NET_ERR_NOT_FOUND:
+            return -WDOS_ENOENT;
+        default:
+            return -WDOS_EIO;
+    }
+}
+
+static int wdos_socket_index(uint64_t fd_value) {
+    if (fd_value < WDOS_SOCKET_FD_BASE) {
+        return -1;
+    }
+    uint64_t index = fd_value - WDOS_SOCKET_FD_BASE;
+    if (index >= WIND_NET_MAX_SOCKETS) {
+        return -1;
+    }
+    return (int)index;
+}
+
+static long wdos_network_ready(void) {
+    if (wind_net_init() != WIND_NET_OK) {
+        return -WDOS_EIO;
+    }
+    uint32_t local_ip = 0;
+    wind_net_get_config(&local_ip, NULL, NULL, NULL);
+    if (local_ip == 0) {
+        int result = wind_dhcp_acquire(8000);
+        if (result != WIND_NET_OK) {
+            return wdos_net_error(result);
+        }
+    }
+    return 0;
+}
+
+static long syscall_time(uint64_t pointer) {
+    if (pointer == 0 || (pointer & 7ULL) != 0) {
+        return -WDOS_EINVAL;
+    }
+    uint64_t seconds = 0;
+    uint64_t nanoseconds = 0;
+    wdos_time_get(&seconds, &nanoseconds);
+    volatile uint64_t *output = (volatile uint64_t *)(uintptr_t)pointer;
+    output[0] = seconds;
+    output[1] = nanoseconds;
+    return 0;
+}
+
+static long syscall_socket(uint64_t type) {
+    long ready = wdos_network_ready();
+    if (ready != 0) {
+        return ready;
+    }
+    int socket_type = type == WDOS_SOCK_STREAM ? WIND_NET_SOCK_STREAM
+        : type == WDOS_SOCK_DGRAM ? WIND_NET_SOCK_DGRAM
+        : -1;
+    if (socket_type < 0) {
+        return -WDOS_EPROTONOSUPPORT;
+    }
+    int fd = wind_socket(socket_type);
+    if (fd < 0) {
+        return wdos_net_error(fd);
+    }
+    return (long)(WDOS_SOCKET_FD_BASE + (uint64_t)fd);
+}
+
+static long syscall_bind(uint64_t fd_value, uint64_t ip, uint64_t port) {
+    int fd = wdos_socket_index(fd_value);
+    if (fd < 0 || ip > 0xFFFFFFFFULL || port > 0xFFFFULL) {
+        return -WDOS_EINVAL;
+    }
+    return wdos_net_error(wind_bind(fd, (uint32_t)ip, (uint16_t)port));
+}
+
+static long syscall_listen(uint64_t fd_value, uint64_t backlog) {
+    int fd = wdos_socket_index(fd_value);
+    if (fd < 0) {
+        return -WDOS_EBADF;
+    }
+    return wdos_net_error(wind_listen(fd, (int)backlog));
+}
+
+static long syscall_accept(uint64_t fd_value, uint64_t ip_pointer, uint64_t port_pointer) {
+    int fd = wdos_socket_index(fd_value);
+    if (fd < 0) {
+        return -WDOS_EBADF;
+    }
+    uint32_t peer_ip = 0;
+    uint16_t peer_port = 0;
+    int child = wind_accept(fd, &peer_ip, &peer_port);
+    if (child < 0) {
+        return wdos_net_error(child);
+    }
+    if (ip_pointer != 0) {
+        *(volatile uint64_t *)(uintptr_t)ip_pointer = peer_ip;
+    }
+    if (port_pointer != 0) {
+        *(volatile uint64_t *)(uintptr_t)port_pointer = peer_port;
+    }
+    return (long)(WDOS_SOCKET_FD_BASE + (uint64_t)child);
+}
+
+static long syscall_connect(uint64_t fd_value, uint64_t ip, uint64_t port) {
+    int fd = wdos_socket_index(fd_value);
+    if (fd < 0 || ip > 0xFFFFFFFFULL || port > 0xFFFFULL) {
+        return -WDOS_EINVAL;
+    }
+    return wdos_net_error(wind_connect(fd, (uint32_t)ip, (uint16_t)port));
+}
+
+static long syscall_send(uint64_t fd_value, uint64_t buffer_address, uint64_t length) {
+    int fd = wdos_socket_index(fd_value);
+    if (fd < 0 || (length > 0 && buffer_address == 0)) {
+        return -WDOS_EINVAL;
+    }
+    long result = wind_send(fd, (const void *)(uintptr_t)buffer_address, (size_t)length);
+    return result < 0 ? wdos_net_error((int)result) : result;
+}
+
+static long syscall_recv(uint64_t fd_value, uint64_t buffer_address, uint64_t length) {
+    int fd = wdos_socket_index(fd_value);
+    if (fd < 0 || (length > 0 && buffer_address == 0)) {
+        return -WDOS_EINVAL;
+    }
+    long result = wind_recv(fd, (void *)(uintptr_t)buffer_address, (size_t)length);
+    return result < 0 ? wdos_net_error((int)result) : result;
+}
+
+static long syscall_sendto(
+    uint64_t fd_value,
+    uint64_t buffer_address,
+    uint64_t length,
+    uint64_t ip,
+    uint64_t port
+) {
+    int fd = wdos_socket_index(fd_value);
+    if (fd < 0 || ip > 0xFFFFFFFFULL || port > 0xFFFFULL || (length > 0 && buffer_address == 0)) {
+        return -WDOS_EINVAL;
+    }
+    long result = wind_sendto(
+        fd,
+        (const void *)(uintptr_t)buffer_address,
+        (size_t)length,
+        (uint32_t)ip,
+        (uint16_t)port
+    );
+    return result < 0 ? wdos_net_error((int)result) : result;
+}
+
+static long syscall_recvfrom(
+    uint64_t fd_value,
+    uint64_t buffer_address,
+    uint64_t length,
+    uint64_t ip_pointer,
+    uint64_t port_pointer
+) {
+    int fd = wdos_socket_index(fd_value);
+    if (fd < 0 || (length > 0 && buffer_address == 0)) {
+        return -WDOS_EINVAL;
+    }
+    uint32_t peer_ip = 0;
+    uint16_t peer_port = 0;
+    long result = wind_recvfrom(
+        fd,
+        (void *)(uintptr_t)buffer_address,
+        (size_t)length,
+        &peer_ip,
+        &peer_port
+    );
+    if (result < 0) {
+        return wdos_net_error((int)result);
+    }
+    if (ip_pointer != 0) {
+        *(volatile uint64_t *)(uintptr_t)ip_pointer = peer_ip;
+    }
+    if (port_pointer != 0) {
+        *(volatile uint64_t *)(uintptr_t)port_pointer = peer_port;
+    }
+    return result;
+}
+
 static long syscall_close(uint64_t fd) {
+    if (fd >= (uint64_t)WDOS_SOCKET_FD_BASE) {
+        int index = wdos_socket_index(fd);
+        if (index < 0) {
+            return -WDOS_EBADF;
+        }
+        return wdos_net_error(wind_socket_close(index));
+    }
     if (fd < WDOS_FIRST_FILE_DESCRIPTOR) {
         return 0;
     }
@@ -564,8 +778,6 @@ long wdos_syscall_dispatch(
     uint64_t argument3,
     uint64_t argument4
 ) {
-    (void)argument3;
-    (void)argument4;
     switch (number) {
         case WDOS_SYSCALL_OPEN:
             return syscall_open(argument0, argument1, argument2);
@@ -591,6 +803,26 @@ long wdos_syscall_dispatch(
             return syscall_stat(argument0, argument1);
         case WDOS_SYSCALL_READDIR:
             return syscall_readdir(argument0, argument1, argument2);
+        case WDOS_SYSCALL_TIME:
+            return syscall_time(argument0);
+        case WDOS_SYSCALL_SOCKET:
+            return syscall_socket(argument0);
+        case WDOS_SYSCALL_BIND:
+            return syscall_bind(argument0, argument1, argument2);
+        case WDOS_SYSCALL_LISTEN:
+            return syscall_listen(argument0, argument1);
+        case WDOS_SYSCALL_ACCEPT:
+            return syscall_accept(argument0, argument1, argument2);
+        case WDOS_SYSCALL_CONNECT:
+            return syscall_connect(argument0, argument1, argument2);
+        case WDOS_SYSCALL_SEND:
+            return syscall_send(argument0, argument1, argument2);
+        case WDOS_SYSCALL_RECV:
+            return syscall_recv(argument0, argument1, argument2);
+        case WDOS_SYSCALL_SENDTO:
+            return syscall_sendto(argument0, argument1, argument2, argument3, argument4);
+        case WDOS_SYSCALL_RECVFROM:
+            return syscall_recvfrom(argument0, argument1, argument2, argument3, argument4);
         case WDOS_SYSCALL_EXIT:
             return 0;
         default:

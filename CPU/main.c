@@ -9,9 +9,13 @@
 #include "../Devices/interrupt_controller.h"
 #include "../Devices/keyboard_controller.h"
 #include "../Devices/mmio.h"
+#include "../Devices/nic.h"
+#include "../Devices/nic_backend.h"
+#include "../Devices/rtc.h"
 #include "../Devices/terminal.h"
 #include "../SSD/ssd.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -62,6 +66,61 @@ static void print_usage(const char *program) {
     fprintf(stderr, "usage: %s <config.bin> [--disk <ssd.img>] [--max-steps <n>]\n", program);
 }
 
+static void emulator_report(Terminal_t *terminal, const char *format, ...) {
+    char buffer[256];
+    va_list arguments;
+    va_start(arguments, format);
+    int length = vsnprintf(buffer, sizeof(buffer), format, arguments);
+    va_end(arguments);
+    if (length > 0) {
+        size_t output_length = (size_t)length < sizeof(buffer) ? (size_t)length : sizeof(buffer) - 1;
+        terminal_write_bytes(terminal, (const uint8_t *)buffer, output_length);
+    }
+}
+
+static bool nic_backend_from_config(
+    NicBackend_t *backend,
+    const BootConfig_t *config
+) {
+    switch (config->nic_backend) {
+        case BOOT_NIC_BACKEND_NONE:
+            return false;
+        case BOOT_NIC_BACKEND_LOOPBACK:
+            return nic_backend_loopback_init(backend);
+        case BOOT_NIC_BACKEND_UDP_VNET: {
+            bool has_peer = config->vnet_peer_ip != 0 && config->vnet_peer_port != 0;
+            return nic_backend_udp_vnet_init(
+                backend,
+                config->vnet_bind_ip,
+                config->vnet_bind_port,
+                config->vnet_peer_ip,
+                config->vnet_peer_port,
+                has_peer
+            );
+        }
+        case BOOT_NIC_BACKEND_NAT: {
+            NicNatConfig_t nat;
+            memset(&nat, 0, sizeof(nat));
+            nat.mac_address = config->nic_mac;
+            nat.guest_ip = config->nat_guest_ip;
+            nat.gateway_ip = config->nat_gateway_ip;
+            nat.netmask = config->nat_netmask;
+            nat.dns_ip = config->nat_dns_ip;
+            nat.dns_port = config->nat_dns_port;
+            nat.port_mapping_count = config->port_mapping_count;
+            for (uint32_t index = 0; index < config->port_mapping_count; index++) {
+                nat.port_mappings[index].protocol = config->port_mappings[index].protocol;
+                nat.port_mappings[index].host_port = config->port_mappings[index].host_port;
+                nat.port_mappings[index].guest_port = config->port_mappings[index].guest_port;
+                nat.port_mappings[index].guest_ip = config->port_mappings[index].guest_ip;
+            }
+            return nic_backend_nat_init(backend, &nat);
+        }
+        default:
+            return false;
+    }
+}
+
 int main(int argc, char **argv) {
     const char *config_path = NULL;
     const char *disk_path = NULL;
@@ -103,15 +162,22 @@ int main(int argc, char **argv) {
     Terminal_t terminal = terminal_host_stdout();
     TerminalDevice_t terminal_device;
     ClockDevice_t clock_device;
+    RtcDevice_t rtc_device;
+    NicDevice_t nic_device;
+    NicBackend_t nic_backend;
     MMUIODevice_t mmu_io_device;
     InterruptController_t interrupt_controller;
     static KeyboardController_t keyboard_controller;
     HostKeyboard_t host_keyboard;
     memset(&host_keyboard, 0, sizeof(host_keyboard));
+    memset(&nic_backend, 0, sizeof(nic_backend));
     MMIOBus_t bus;
     mmio_bus_init_with_base(&bus, loader.config.mmio_base);
     terminal_device_init(&terminal_device, &terminal);
     bool clock_initialized = false;
+    bool rtc_initialized = false;
+    bool nic_initialized = false;
+    bool nic_backend_initialized = false;
     bool keyboard_initialized = false;
     bool host_keyboard_started = false;
     SSD_t *ssd = NULL;
@@ -125,6 +191,24 @@ int main(int argc, char **argv) {
         goto cleanup;
     }
     clock_initialized = true;
+    if (!rtc_device_init(&rtc_device)) {
+        fprintf(stderr, "emulator: failed to initialize rtc device\n");
+        goto cleanup;
+    }
+    rtc_initialized = true;
+    if (!nic_device_init(&nic_device, loader.config.nic_mac)) {
+        fprintf(stderr, "emulator: failed to initialize nic device\n");
+        goto cleanup;
+    }
+    nic_initialized = true;
+    NicGuestMemory_t nic_memory;
+    nic_memory.context = cpu;
+    nic_memory.read = guest_memory_read;
+    nic_memory.write = guest_memory_write;
+    nic_memory.memory_size = loader.config.memory_size;
+    nic_memory.mmio_base = bus.base;
+    nic_memory.mmio_size = bus.size;
+    nic_device_set_guest_memory(&nic_device, &nic_memory);
     if (!mmu_io_device_init(&mmu_io_device, &cpu->mmu) || !intc_init(&interrupt_controller)) {
         fprintf(stderr, "emulator: failed to initialize devices\n");
         goto cleanup;
@@ -141,14 +225,28 @@ int main(int argc, char **argv) {
     }
     keyboard_initialized = true;
     clock_device_attach_interrupt_controller(&clock_device, &interrupt_controller);
+    rtc_device_attach_interrupt_controller(&rtc_device, &interrupt_controller);
+    nic_device_attach_interrupt_controller(&nic_device, &interrupt_controller);
     keyboard_controller_attach_interrupt_controller(&keyboard_controller, &interrupt_controller);
+    if (loader.config.nic_backend != BOOT_NIC_BACKEND_NONE) {
+        if (!nic_backend_from_config(&nic_backend, &loader.config)) {
+            emulator_report(&terminal, "[NIC] failed to initialize configured backend\n");
+            goto cleanup;
+        }
+        nic_backend_initialized = true;
+        nic_device_attach_backend(&nic_device, &nic_backend);
+    }
     MMIODevice_t terminal_mmio = terminal_device_mmio(&terminal_device);
     MMIODevice_t clock_mmio = clock_device_mmio(&clock_device);
+    MMIODevice_t rtc_mmio = rtc_device_mmio(&rtc_device);
+    MMIODevice_t nic_mmio = nic_device_mmio(&nic_device);
     MMIODevice_t mmu_mmio = mmu_io_device_mmio(&mmu_io_device);
     MMIODevice_t intc_mmio_device = intc_mmio(&interrupt_controller);
     MMIODevice_t keyboard_mmio_device = keyboard_controller_mmio(&keyboard_controller);
     if (!mmio_bus_register(&bus, &terminal_mmio)
         || !mmio_bus_register(&bus, &clock_mmio)
+        || !mmio_bus_register(&bus, &rtc_mmio)
+        || !mmio_bus_register(&bus, &nic_mmio)
         || !mmio_bus_register(&bus, &mmu_mmio)
         || !mmio_bus_register(&bus, &intc_mmio_device)
         || !mmio_bus_register(&bus, &keyboard_mmio_device)) {
@@ -277,6 +375,18 @@ cleanup:
     }
     if (keyboard_initialized) {
         keyboard_controller_destroy(&keyboard_controller);
+    }
+    if (nic_backend_initialized) {
+        nic_backend_shutdown(&nic_backend);
+        nic_backend_initialized = false;
+    }
+    if (nic_initialized) {
+        nic_device_detach_backend(&nic_device);
+        nic_device_destroy(&nic_device);
+        nic_initialized = false;
+    }
+    if (rtc_initialized) {
+        rtc_device_destroy(&rtc_device);
     }
     if (clock_initialized) {
         clock_device_destroy(&clock_device);

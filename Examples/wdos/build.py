@@ -35,6 +35,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import build_network
+
 WDOS_DIR = Path(__file__).resolve().parent
 ROOT = WDOS_DIR.parents[1]
 KERNEL_DIR = WDOS_DIR / "kernel"
@@ -245,6 +247,7 @@ def normalize_lines(data: bytes) -> bytes:
 class Builder:
     def __init__(self, out_dir: Path, volume_blocks: int, memory_size: int) -> None:
         self.out_dir = out_dir
+        self.nic_options: list[str] = []
         self.obj_dir = out_dir / "obj"
         self.toolchain_dir = self.obj_dir / "toolchain"
         self.stage_dir = out_dir / "stage"
@@ -287,12 +290,9 @@ class Builder:
         ]
         if self.clang_resource_dir:
             command.extend(["-resource-dir", self.clang_resource_dir])
-        command.extend([
-            "-I", str(KERNEL_DIR),
-            "-I", str(FS_DIR),
-            str(source),
-            "-o", str(ll_path),
-        ])
+        for directory in build_network.include_dirs():
+            command.extend(["-I", str(directory)])
+        command.extend([str(source), "-o", str(ll_path)])
         run(command)
         llc_command = [self.windllc, str(ll_path), "-o", str(asm_path)]
         if extra_llc:
@@ -364,6 +364,7 @@ class Builder:
             output = self.obj_dir / f"{source_name}.rwo"
             self.assemble(source, output)
             objects.append(output)
+        objects.extend(build_network.build_kernel_objects(self))
         image = self.out_dir / "wdos.img"
         command = [
             self.windld,
@@ -902,6 +903,7 @@ class Builder:
             command.extend(["--file", str(image), f"/{name}.img"])
         for host_path, dos_path in extra_files or []:
             command.extend(["--file", str(host_path), dos_path])
+        command.extend(self.nic_options)
         run(command)
         return run_dir / "config.bin", run_dir / "ssd.img"
 
@@ -926,13 +928,16 @@ def main() -> int:
         action="store_true",
         help="skip building/staging M2-Planet, guest windasm/windld and picolibc",
     )
+    build_network.add_arguments(parser)
     parser.add_argument("--run", action="store_true", help="run the emulator after building")
     arguments = parser.parse_args()
+    nic_options = build_network.collect_options(arguments)
 
     out_dir = Path(arguments.out).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "obj").mkdir(parents=True, exist_ok=True)
     builder = Builder(out_dir, arguments.volume_blocks, arguments.memory_size)
+    builder.nic_options = nic_options
 
     print("building wdos kernel...")
     kernel = builder.build_kernel()

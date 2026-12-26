@@ -314,17 +314,14 @@ int gettimeofday(struct timeval *__restrict now, void *__restrict tz) {
         errno = EINVAL;
         return -1;
     }
-    uint64_t mmio_base = *(volatile uint64_t *)(uintptr_t)0x18ULL;
-    if (mmio_base == 0) {
-        mmio_base = 0x10000000ULL;
+    uint64_t result[2] = { 0, 0 };
+    long status = raw_syscall(WDOS_SYSCALL_TIME, (long)(uintptr_t)result, 0, 0, 0, 0);
+    if (status < 0) {
+        errno = (int)(-status);
+        return -1;
     }
-    uint64_t frequency = *(volatile uint64_t *)(uintptr_t)(mmio_base + 0x1000ULL);
-    if (frequency == 0) {
-        frequency = 1000000ULL;
-    }
-    uint64_t ticks = *(volatile uint64_t *)(uintptr_t)(mmio_base + 0x1010ULL);
-    now->tv_sec = (time_t)(ticks / frequency);
-    now->tv_usec = (suseconds_t)(((ticks % frequency) * 1000000ULL) / frequency);
+    now->tv_sec = (time_t)result[0];
+    now->tv_usec = (suseconds_t)(result[1] / 1000ULL);
     return 0;
 }
 

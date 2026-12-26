@@ -24,6 +24,27 @@
 #define WDOS_SYSCALL_RENAME 10
 #define WDOS_SYSCALL_STAT 11
 #define WDOS_SYSCALL_READDIR 12
+#define WDOS_SYSCALL_TIME 13
+#define WDOS_SYSCALL_SOCKET 14
+#define WDOS_SYSCALL_BIND 15
+#define WDOS_SYSCALL_LISTEN 16
+#define WDOS_SYSCALL_ACCEPT 17
+#define WDOS_SYSCALL_CONNECT 18
+#define WDOS_SYSCALL_SEND 19
+#define WDOS_SYSCALL_RECV 20
+#define WDOS_SYSCALL_SENDTO 21
+#define WDOS_SYSCALL_RECVFROM 22
+
+#define WDOS_SOCKET_FD_BASE 1000
+#define WDOS_SOCK_STREAM 1
+#define WDOS_SOCK_DGRAM 2
+
+// Returned by WDOS_SYSCALL_TIME: seconds since the Unix epoch and nanoseconds.
+// Callers pass a pointer to this structure as argument 0.
+typedef struct WdosTime {
+    uint64_t seconds;
+    uint64_t nanoseconds;
+} WdosTime;
 
 #define WDOS_NAME_MAX 256
 
@@ -102,5 +123,15 @@ typedef struct WdosDirEntry {
 #define WDOS_ENOSYS 88
 #define WDOS_ENOTEMPTY 90
 #define WDOS_ENAMETOOLONG 91
+#define WDOS_EAGAIN 11
+#define WDOS_EOPNOTSUPP 95
+#define WDOS_EPROTONOSUPPORT 93
+#define WDOS_EADDRINUSE 98
+#define WDOS_ENETUNREACH 101
+#define WDOS_ECONNRESET 104
+#define WDOS_ENOTCONN 107
+#define WDOS_ETIMEDOUT 110
+#define WDOS_ECONNREFUSED 111
+#define WDOS_EHOSTUNREACH 113
 
 #endif

@@ -389,7 +389,26 @@ HALT: 永久停机, 拦截后续取指; 当前设计不因中断唤醒 HALT.
 | `0x020` | 1024 | `bootloader_path`         | BootLoader 独立文件在真机(Windows)上的路径, UTF-8, NUL 结尾, 剩余补 0 |
 | `0x420` | 512  | `keyboard_firmware_path`  | 键盘控制器固件独立文件路径, UTF-8, NUL 结尾, 剩余补 0; 首字节 0 表示未安装固件 |
 | `0x620` | 8    | `mmio_base`               | MMIO 窗口基址, `uint64`, 4 KiB 对齐; 0 表示默认 `0x10000000`          |
-| `0x628` | 472  | 保留                      | 填 0                                                                  |
+| `0x628` | 8    | 保留                      | 填 0                                                                  |
+| `0x630` | 8    | `nic_backend`             | NIC 后端: 0 无, 1 loopback, 2 udp-vnet, 3 user-mode NAT               |
+| `0x638` | 8    | `nic_mac`                 | NIC MAC 地址, 低 48 位; 0 表示默认 `02:00:00:00:00:01`, 须为单播       |
+| `0x640` | 8    | `nat_guest_ip`            | NAT 客户机地址; 0 表示 `192.168.76.2`                                |
+| `0x648` | 8    | `nat_gateway_ip`          | NAT 网关地址; 0 表示 `192.168.76.1`                                  |
+| `0x650` | 8    | `nat_netmask`             | NAT 子网掩码; 0 表示 `255.255.255.0`                                 |
+| `0x658` | 8    | `nat_dns_ip`              | DNS 上游地址; 0 表示自动取宿主 DNS (失败回退 `8.8.8.8`)               |
+| `0x660` | 8    | `nat_dns_port`            | DNS 上游端口; 0 表示 53                                              |
+| `0x668` | 8    | `vnet_bind_ip`            | udp-vnet 绑定地址; 0 表示 `127.0.0.1`                                 |
+| `0x670` | 8    | `vnet_bind_port`          | udp-vnet 绑定端口 (须显式非 0, 冲突时启动失败)                       |
+| `0x678` | 8    | `vnet_peer_ip`            | udp-vnet 对端地址; 0 表示不发送                                      |
+| `0x680` | 8    | `vnet_peer_port`          | udp-vnet 对端端口                                                    |
+| `0x688` | 24   | 保留                      | 填 0                                                                  |
+| `0x6A0` | 256  | `port_map[16]`            | NAT 入站端口映射定长表, 每项 16 字节                                 |
+| `0x7A0` | 96   | 保留                      | 填 0                                                                  |
+
+IPv4 地址字段以 64-bit 字存放 32-bit 主机序地址值 (例如 `192.168.76.1` = `0xC0A84C01`).
+端口映射项布局: `+0` 协议 (`1`=TCP, `2`=UDP, `0`=空项), `+2` 宿主端口 (u16), `+4` 客户机端口
+(u16), `+8` 客户机地址 (u32, 0 表示 `nat_guest_ip`), 其余填 0. 重复的 (协议, 宿主端口)
+视为配置错误; 后端绑定端口冲突时模拟器启动失败, 不自动改用其它端口.
 
 BooterLoader 使用约定:
  - `memory_size` 取 1..2^64-1, 作为 64-bit 物理地址上界; 内存稀疏按 4 KiB 页按需分配
@@ -402,6 +421,8 @@ BooterLoader 使用约定:
  - `keyboard_firmware_path` 由模拟器在初始化键盘控制器时使用; 首字节为 0 时不装载固件,
    控制器保持静默(兼容旧配置)
  - `mmio_base` 需 4 KiB 对齐且不得导致窗口地址回绕; MMIO 窗口地址优先于同地址 RAM
+ - `nic_backend`/NIC 参数与端口映射由模拟器初始化网卡后端时使用; 端口映射冲突或后端端口
+   绑定失败时启动失败
 
 BooterLoader 在启动前还会向客户机物理地址 `0x0000` 写入 64 字节启动信息块 (Boot Info):
 | 偏移   | 大小 | 字段                                                    |
@@ -461,6 +482,8 @@ MMIO 窗口基址来自配置 `mmio_base` (默认 `0x10000000`), 整个窗口长
  - MMU 配置设备: 基址 + `0x2000`
  - 中断控制器 `INTC`: 基址 + `0x3000`
  - 键盘控制器: 基址 + `0x4000`
+ - RTC 设备: 基址 + `0x5000`
+ - 网卡设备 `NIC`: 基址 + `0x6000`
 若 `mmio_base` 与 RAM 重叠, MMIO 窗口优先, 对应 RAM 区域被遮蔽.
 guest 侧代码应从启动信息块 `0x18` 读取实际 MMIO 基址 (见 2.5).
 
@@ -492,18 +515,20 @@ MMU 配置设备(供客户机软件登记保护区域):
 | `0x20` | `STATUS` | 0 成功, 1 参数无效, 2 区域表已满 |
 | `0x28` | `REGION_COUNT` | 只读, 当前已登记区域数 |
 
-中断控制器 `INTC` (中断线 0=Timer, 1=Disk, 2=Software, 3=Keyboard; 低 4 位有效):
+中断控制器 `INTC` (中断线 0=Timer, 1=Disk, 2=Software, 3=Keyboard, 4=RTC, 5=NIC; 低 6 位有效):
 | 偏移 | 寄存器 | 说明 |
 |---|---|---|
 | `0x00` | `PENDING` | 只读, 锁存的待处理中断线位图 |
-| `0x08` | `ENABLE` | 读写, 每条线独立屏蔽; 仅低 4 位有效 |
+| `0x08` | `ENABLE` | 读写, 每条线独立屏蔽; 仅低 6 位有效 |
 | `0x10` | `CLEAR` | 只写, 写 1 清除对应 pending 位 (W1C); 读视为设备错误 |
 | `0x18` | `TRIGGER` | 只写, 写 1 置位对应 pending 位; 读视为设备错误 |
 
 INTC 读寄存器无任何副作用; CPU 进入中断不会自动清 pending, 必须由软件 W1C.
-固定优先级为线号越小越高 (Timer > Disk > Software > Keyboard).
+固定优先级为线号越小越高 (Timer > Disk > Software > Keyboard > RTC > NIC).
 SSD 完成时先写回完成状态(release 序), 再向 Disk 线 (line 1) 发出边沿回调.
 键盘控制器在输出字节成功入队时向 Keyboard 线 (line 3) 发出边沿.
+RTC 在匹配中断状态 MIS 由 0 变 1 时向 RTC 线 (line 4) 发出边沿.
+NIC 在中断原因置位且屏蔽打开、经 ITR 合并节流后向 NIC 线 (line 5) 发出边沿.
 
 键盘控制器设备 (基址 + `0x4000`; 含独立 Wind MCU 与可替换固件):
 | 偏移 | 寄存器 | 说明 |
@@ -530,6 +555,86 @@ SSD 完成时先写回完成状态(release 序), 再向 Disk 线 (line 1) 发出
 - 主机侧在固件已装载时把终端输入切为 raw 模式(关闭行缓冲、回显与信号处理), 退出时恢复;
   重定向 stdin 按字节流送入同一事件队列. 输入回显与行编辑由 guest 软件负责.
   固件路径为空时控制器 MMIO 正常存在, 但不会产生输入数据.
+
+RTC 设备 (基址 + `0x5000`; 64-bit 对齐寄存器):
+| 偏移 | 寄存器 | 访问 | 说明 |
+|---|---|---|---|
+| `0x00` | `DR` | 只读 | 64-bit 当前秒计数 (Unix epoch 秒) |
+| `0x08` | `MR` | 读写 | 64-bit 匹配值 |
+| `0x10` | `LR` | 只写 | 装载计数并重置秒内相位; 读视为设备错误 |
+| `0x18` | `CR` | 读写 | bit0 `RTCEN` 计数使能 |
+| `0x20` | `IMSC` | 读写 | bit0 匹配中断屏蔽 |
+| `0x28` | `RIS` | 只读 | bit0 原始匹配标志 |
+| `0x30` | `MIS` | 只读 | bit0 = `RIS & IMSC` |
+| `0x38` | `ICR` | 只写 | bit0 W1C 清 RIS; 读视为设备错误 |
+
+- 上电读取宿主 UTC 一次, 保存 `base_seconds`、单调锚点与锚点秒内余数; `DR = base + floor((now - anchor + frac) / 1s)`,
+  惰性计算. `LR` 写入使 `base = value`, 重置锚点与秒内余数, 下一次进位在写入后 1 秒.
+- `RTCEN=0` 锁存整秒与余数并冻结; 重新使能后恢复该余数并重置锚点, 不重复不丢失.
+- 比较器在 DR 进位等于 `MR` 或写入 `MR` 等于当前 `DR` 时置 `RIS` (一次性); `MR` 不自动清除;
+  清 `RIS` 后仍相等不再次置位. `MR` 小于当前 `DR` 时等待 64-bit 回绕.
+- `MIS` 由 0 变 1 时向 INTC RTC 线 (line 4) 发边沿, 读寄存器不产生额外边沿.
+- 闹钟由后台条件变量按计算出的宿主到期时刻阻塞等待, 无闹钟时零唤醒.
+
+NIC 设备 (基址 + `0x6000`; 64-bit 对齐寄存器; 单队列实现, 队列块按索引与固定步长 `0x80` 排列, 预留多队列):
+| 偏移 | 寄存器 | 访问 | 说明 |
+|---|---|---|---|
+| `0x00` | `MAC_ADDR` | 读写 | MAC 地址低 48 位 |
+| `0x08` | `CTRL` | 读写 | bit0 TX_ENABLE, 1 RX_ENABLE, 2 PROMISCUOUS, 3 ALL_MULTICAST, 4 BROADCAST, 5 VLAN_STRIP, 6 VLAN_FILTER; bit7 RESET (只写自清, 清队列/表/统计/中断状态, 保留 MAC 与链路) |
+| `0x10` | `STATUS` | 只读 | bit0 LINK_UP, bit1 TX_QUEUE_ENABLED, bit2 RX_QUEUE_ENABLED |
+| `0x18` | `ICR` | 读写 W1C | 中断原因位图; 读无副作用, 写 1 清除 |
+| `0x20` | `IMS` | 读写 | 中断屏蔽: 读返回掩码, 写置位 |
+| `0x28` | `IMC` | 只写 | 写 1 清除掩码位; 读视为设备错误 |
+| `0x30` | `ICS` | 只写 | 写 1 置位中断原因; 读视为设备错误 |
+| `0x38` | `ITR` | 读写 | 中断合并节流 (微秒, 0 关闭) |
+| `0x40` | `CAP` | 只读 | bit0..7 队列数 (`1`), bit8..15 最大队列数 (`4`), bit16..31 队列块步长 (`0x80`) |
+| `0x100` | `UNICAST_TABLE` | 读写 | 8 项单播精确地址表, 每项 64-bit 低 48 位 |
+| `0x140` | `MULTICAST_TABLE` | 读写 | 8 项多播精确地址表, 每项 64-bit 低 48 位 |
+| `0x180` | `MULTICAST_HASH` | 读写 | 256-bit 多播哈希表 (4 × 64-bit) |
+| `0x200` | `QUEUE[q]` | 读写 | 队列控制块, `q * 0x80`; 仅 q < CAP 队列数有效 |
+| `0x400` | `VLAN_FILTER` | 读写 | 4096-bit VLAN 过滤位图 (64 × 64-bit, 按 VID 索引) |
+| `0x600` | `STATS` | 只读 | 统计寄存器组 (见下) |
+
+队列控制块寄存器 (相对队列块基址; HEAD 只读, TAIL 为自由递增发布计数):
+| 偏移 | 寄存器 | 说明 |
+|---|---|---|
+| `0x00` | `RX_BASE` | 接收描述符环客户机物理基址, 16 字节对齐 |
+| `0x08` | `RX_COUNT` | 描述符数量, 2 的幂 8..4096 |
+| `0x10` | `RX_BUF_SIZE` | 每个接收缓冲区字节数 (1..65535) |
+| `0x18` | `RX_HEAD` | 只读, 硬件已消费/写回的描述符计数 |
+| `0x20` | `RX_TAIL` | 读写, 软件发布的描述符计数, 未消费数不超过 COUNT |
+| `0x28` | `RX_CTRL` | bit0 ENABLE |
+| `0x30` | `TX_BASE` | 发送描述符环基址, 16 字节对齐 |
+| `0x38` | `TX_COUNT` | 发送描述符数量, 2 的幂 8..4096 |
+| `0x40` | `TX_HEAD` | 只读, 硬件已消费描述符计数 |
+| `0x48` | `TX_TAIL` | 读写, 软件发布的描述符计数 |
+| `0x50` | `TX_CTRL` | bit0 ENABLE |
+| `0x58` | `CSUM_CTRL` | bit0 TX_ENABLE, bit1 RX_ENABLE |
+
+- 描述符 16 字节, 环 16 字节对齐. Word0 为缓冲区客户机物理地址; Word1:
+  bit0..15 LEN, bit16 EOP, bit17 RS, bit18 ERR, bit19 CSUM_ERR, bit20 VLAN, bit21 VLAN_STRIPPED,
+  bit22 OVF, bit23 CSUM_OK, bit24..31 CSUM_START, bit32..39 CSUM_OFFSET, bit40..41 CSUM_TYPE
+  (0 无, 1 IP, 2 TCP, 3 UDP), bit42..57 VLAN_TCI, bit63 DD. 接收描述符状态位写在 EOP 描述符上.
+- DMA 地址检查 `[addr, addr+len)`: 加法不溢出, 不越 `memory_size`, 不与 MMIO 窗口相交;
+  环基址 16 字节对齐且环范围合法.
+- TX: 从 TX_HEAD 聚合描述符直到 EOP (EOP 描述符提供帧级 CSUM/VLAN 位); CSUM_CTRL.TX_ENABLE 时
+  计算并插入 IP 头校验和与 TCP/UDP 校验和 (IPv4/IPv6 伪首部); VLAN 插入在 SA 后加 802.1Q 标签;
+  不足 60 字节补零并追加 CRC-32 FCS. 完成后写回 DD (失败置 ERR), 释放序更新 TX_HEAD, 再通知
+  后端; 任一描述符 RS=1 时置 TXDW, 出错置 EERR.
+- RX: 后端输入带 FCS 的线帧; 顺序为 帧长/FCS -> VLAN (过滤位图按 VID, 未打标按 VID 0;
+  可选剥离) -> 目的地址 (混杂 / 广播开关 / 全多播 / 精确多播表 OR 256-bit 哈希 / 本机 MAC 与单播表).
+  多播哈希使用 IEEE 802.3 CRC-32, 256-bit 索引 `(crc >> 24) & 0xFF`.
+  `CSUM_CTRL.RX_ENABLE` 时验证并回报 `CSUM_OK`/`CSUM_ERR`. 帧按 `RX_BUF_SIZE` 分散写入多个描述符,
+  描述符不足时丢弃并置 RXO; 数据与描述符写回后释放序更新 RX_HEAD, 再发 RX 中断边沿.
+- 中断原因: bit0 LSC, bit1 EERR; 队列原因每组 4 位位于 bit `8 + queue*4`: TXDW(+0), RX(+1), RXO(+2).
+  原因置位且 `IMS` 屏蔽打开时, 仅在该屏蔽有效状态由 0 变 1 时发 INTC NIC 线 (line 5) 边沿;
+  `ITR > 0` 时延迟/合并边沿 (后台定时线程), `ITR = 0` 立即触发.
+- 统计寄存器 (`0x600 + idx*8`): 0 RX_PACKETS, 1 RX_BYTES, 2 RX_DROPPED, 3 RX_ERRORS,
+  4 RX_UNICAST, 5 RX_MULTICAST, 6 RX_BROADCAST, 7 TX_PACKETS, 8 TX_BYTES, 9 TX_DROPPED, 10 TX_ERRORS.
+- 后端由 `config.bin` 的 `nic_backend` 选择: loopback 将发送帧直接送回接收路径; udp-vnet 通过
+  阻塞 UDP socket 交换带 FCS 的线帧; 默认 user-mode NAT 在进程内后台线程用宿主 socket 实现
+  ARP/DHCP/DNS 代理/ICMP echo/UDP 流映射/TCP 代理 (握手/窗口/重传由宿主 socket 与网关维护),
+  并按 `port_map` 显式映射入站端口.
 
 CPU 的 64-bit 访存会先检查 MMIO 区域并分派给设备; 未映射或未对齐访问视为错误.
 MMIO 只能由 Supervisor 访问; User 访问 MMIO 窗口会触发 MMIO 异常向量(3).
@@ -649,6 +754,8 @@ BootLoader 由本 ISA 汇编编写并由汇编器编译为独立固件镜像(段
 | 17   | Disk 完成中断(line 1)                                   | 0          |
 | 18   | Software 中断(line 2)                                   | 0          |
 | 19   | Keyboard 中断(line 3)                                   | 0          |
+| 20   | RTC 中断(line 4)                                        | 0          |
+| 21   | NIC 中断(line 5)                                        | 0          |
 
 - `CAUSE` 布局: bit63=1 表示中断, 0 表示同步异常; bit7~0 为向量号; 其余位 0.
 - 进入 trap 的硬件动作:

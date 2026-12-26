@@ -1,0 +1,524 @@
+#include "./nic_nat_internal.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#define NAT_TIMEOUT_INFINITE UINT64_MAX
+
+static bool nat_is_stopping(const NatContext_t *context) {
+    return InterlockedCompareExchange((volatile LONG *)&context->stopping, 0, 0) != 0;
+}
+
+static void nat_signal_wake(NatContext_t *context) {
+    if (context->wake_sender == INVALID_SOCKET) {
+        return;
+    }
+    sendto(
+        context->wake_sender,
+        "x",
+        1,
+        0,
+        (const struct sockaddr *)&context->wake_address,
+        (int)sizeof(context->wake_address)
+    );
+}
+
+static bool nat_link_up(void *context) {
+    return !nat_is_stopping((const NatContext_t *)context);
+}
+
+static bool nat_transmit(void *context, const uint8_t *frame, size_t length) {
+    NatContext_t *nat = (NatContext_t *)context;
+    if (frame == NULL || length == 0 || length > NAT_TX_FRAME_CAPACITY) {
+        return false;
+    }
+    EnterCriticalSection(&nat->queue_lock);
+    if (nat_is_stopping(nat) || nat->tx_count >= NAT_TX_QUEUE_CAPACITY) {
+        LeaveCriticalSection(&nat->queue_lock);
+        return false;
+    }
+    memcpy(nat->tx_frames[nat->tx_tail], frame, length);
+    nat->tx_lengths[nat->tx_tail] = length;
+    nat->tx_tail = (nat->tx_tail + 1U) % NAT_TX_QUEUE_CAPACITY;
+    nat->tx_count++;
+    nat_signal_wake(nat);
+    LeaveCriticalSection(&nat->queue_lock);
+    return true;
+}
+
+static void nat_destroy(void *context) {
+    NatContext_t *nat = (NatContext_t *)context;
+    if (nat == NULL) {
+        return;
+    }
+    InterlockedExchange((volatile LONG *)&nat->stopping, 1);
+    nat_signal_wake(nat);
+    if (nat->worker_thread != NULL) {
+        WaitForSingleObject(nat->worker_thread, INFINITE);
+        CloseHandle(nat->worker_thread);
+        nat->worker_thread = NULL;
+    }
+    nat_icmp_worker_shutdown(nat);
+    nat_close_all_tcp(nat);
+    nat_close_all_udp(nat);
+    if (nat->wake_receiver != INVALID_SOCKET) {
+        closesocket(nat->wake_receiver);
+        nat->wake_receiver = INVALID_SOCKET;
+    }
+    if (nat->wake_sender != INVALID_SOCKET) {
+        closesocket(nat->wake_sender);
+        nat->wake_sender = INVALID_SOCKET;
+    }
+    DeleteCriticalSection(&nat->queue_lock);
+    WSACleanup();
+    free(nat);
+}
+
+static const NicBackendOps_t nat_backend_ops = {
+    .name = "nat",
+    .link_up = nat_link_up,
+    .transmit = nat_transmit,
+    .destroy = nat_destroy,
+};
+
+static void nat_drain_wake(NatContext_t *context) {
+    uint8_t buffer[128];
+    for (;;) {
+        int received = recvfrom(
+            context->wake_receiver,
+            (char *)buffer,
+            (int)sizeof(buffer),
+            0,
+            NULL,
+            NULL
+        );
+        if (received <= 0) {
+            break;
+        }
+    }
+}
+
+static void nat_handle_guest_frame(NatContext_t *context, const uint8_t *frame, size_t length) {
+    struct NatFrameView ethernet;
+    if (!nat_parse_ethernet(frame, length, &ethernet)) {
+        return;
+    }
+    if (ethernet.ethertype == NIC_ETHER_TYPE_ARP) {
+        nat_handle_arp(context, &ethernet);
+        return;
+    }
+    if (ethernet.ethertype != NIC_ETHER_TYPE_IPV4) {
+        return;
+    }
+    struct NatIpv4View ip;
+    if (!nat_parse_ipv4(ethernet.payload, ethernet.payload_length, &ip)) {
+        return;
+    }
+    if (ip.fragmented) {
+        return;
+    }
+    if (ip.protocol == 17) {
+        struct NatUdpView udp;
+        if (!nat_parse_udp(ip.payload, ip.payload_length, &udp)) {
+            return;
+        }
+        if (udp.destination_port == 67 && udp.source_port == 68) {
+            nat_handle_dhcp(context, &ip, &udp);
+            return;
+        }
+        if (ip.source_ip == 0) {
+            return;
+        }
+        if (ip.destination_ip == context->config.gateway_ip) {
+            if (udp.destination_port == 53) {
+                nat_handle_dns_query(context, &ip, &udp);
+            }
+            return;
+        }
+        if (ip.destination_ip == 0xFFFFFFFFU
+            || ip.destination_ip == (context->config.guest_ip | ~context->config.netmask)) {
+            return;
+        }
+        nat_handle_udp_guest(context, &ip, &udp);
+        return;
+    }
+    if (ip.source_ip == 0) {
+        return;
+    }
+    if (ip.destination_ip == context->config.gateway_ip) {
+        if (ip.protocol == 1) {
+            nat_handle_local_icmp(context, &ip);
+        } else if (ip.protocol == 6) {
+            struct NatTcpView tcp;
+            if (nat_parse_tcp(ip.payload, ip.payload_length, &tcp)
+                && (tcp.flags & NAT_TCP_FLAG_RST) == 0) {
+                uint32_t ack = tcp.sequence + (uint32_t)tcp.payload_length;
+                if ((tcp.flags & NAT_TCP_FLAG_SYN) != 0) {
+                    ack++;
+                }
+                if ((tcp.flags & NAT_TCP_FLAG_FIN) != 0) {
+                    ack++;
+                }
+                nat_emit_ipv4_tcp(
+                    context,
+                    ip.destination_ip,
+                    tcp.destination_port,
+                    ip.source_ip,
+                    tcp.source_port,
+                    0,
+                    ack,
+                    NAT_TCP_FLAG_RST | NAT_TCP_FLAG_ACK,
+                    0,
+                    NULL,
+                    0,
+                    NULL,
+                    0
+                );
+            }
+        }
+        return;
+    }
+    if (ip.destination_ip == 0xFFFFFFFFU
+        || ip.destination_ip == (context->config.guest_ip | ~context->config.netmask)) {
+        return;
+    }
+    if (ip.protocol == 1) {
+        nat_send_external_icmp(context, &ip);
+    } else if (ip.protocol == 6) {
+        struct NatTcpView tcp;
+        if (nat_parse_tcp(ip.payload, ip.payload_length, &tcp)) {
+            nat_handle_tcp_guest(context, &ip, &tcp);
+        }
+    }
+}
+
+bool nat_handle_arp(NatContext_t *context, const struct NatFrameView *frame) {
+    if (frame->payload_length < 28) {
+        return false;
+    }
+    const uint8_t *arp = frame->payload;
+    if (nic_read_be16(arp + 0) != 1 || nic_read_be16(arp + 2) != NIC_ETHER_TYPE_IPV4) {
+        return false;
+    }
+    if (arp[4] != 6 || arp[5] != 4 || nic_read_be16(arp + 6) != 1) {
+        return false;
+    }
+    uint32_t target_ip = nic_read_be32(arp + 24);
+    if (target_ip != context->config.gateway_ip) {
+        return false;
+    }
+    nat_emit_arp_reply(context, arp, frame->payload_length, frame->source_mac);
+    return true;
+}
+
+void nat_handle_dhcp(NatContext_t *context, const struct NatIpv4View *ip, const struct NatUdpView *udp) {
+    (void)ip;
+    const uint8_t *request = udp->payload;
+    size_t length = udp->payload_length;
+    if (length < 240 || request[0] != 1 || request[1] != 1 || request[2] != 6) {
+        return;
+    }
+    if (!(request[236] == 99 && request[237] == 130 && request[238] == 83 && request[239] == 99)) {
+        return;
+    }
+    uint8_t message_type = 0;
+    uint32_t requested_ip = 0;
+    bool has_requested_ip = false;
+    uint32_t server_id = 0;
+    bool has_server_id = false;
+    size_t position = 240;
+    while (position < length) {
+        uint8_t code = request[position++];
+        if (code == 0) {
+            continue;
+        }
+        if (code == 255) {
+            break;
+        }
+        if (position >= length) {
+            break;
+        }
+        uint8_t option_length = request[position++];
+        if (position + option_length > length) {
+            break;
+        }
+        if (code == 53 && option_length >= 1) {
+            message_type = request[position];
+        } else if (code == 50 && option_length == 4) {
+            requested_ip = nic_read_be32(request + position);
+            has_requested_ip = true;
+        } else if (code == 54 && option_length == 4) {
+            server_id = nic_read_be32(request + position);
+            has_server_id = true;
+        }
+        position += option_length;
+    }
+    if (message_type != 1 && message_type != 3 && message_type != 8) {
+        return;
+    }
+    bool nak = false;
+    uint8_t reply_type = 5;
+    if (message_type == 1) {
+        reply_type = 2;
+    } else if (message_type == 3) {
+        if (has_requested_ip && requested_ip != context->config.guest_ip) {
+            nak = true;
+        }
+        if (has_server_id && server_id != context->config.gateway_ip) {
+            nak = true;
+        }
+        reply_type = nak ? 6 : 5;
+    } else {
+        reply_type = 5;
+    }
+    uint8_t reply[300];
+    memset(reply, 0, sizeof(reply));
+    reply[0] = 2;
+    reply[1] = 1;
+    reply[2] = 6;
+    reply[3] = 0;
+    memcpy(reply + 4, request + 4, 4);
+    memcpy(reply + 10, request + 10, 2);
+    memcpy(reply + 12, request + 12, 4);
+    if (!nak) {
+        nic_write_be32(reply + 16, context->config.guest_ip);
+    }
+    nic_write_be32(reply + 20, context->config.gateway_ip);
+    memcpy(reply + 24, request + 24, 4);
+    memcpy(reply + 28, request + 28, 16);
+    size_t option = 236;
+    reply[option++] = 99;
+    reply[option++] = 130;
+    reply[option++] = 83;
+    reply[option++] = 99;
+    reply[option++] = 53;
+    reply[option++] = 1;
+    reply[option++] = reply_type;
+    reply[option++] = 54;
+    reply[option++] = 4;
+    nic_write_be32(reply + option, context->config.gateway_ip);
+    option += 4;
+    if (!nak) {
+        reply[option++] = 51;
+        reply[option++] = 4;
+        nic_write_be32(reply + option, 86400U);
+        option += 4;
+        reply[option++] = 1;
+        reply[option++] = 4;
+        nic_write_be32(reply + option, context->config.netmask);
+        option += 4;
+        reply[option++] = 3;
+        reply[option++] = 4;
+        nic_write_be32(reply + option, context->config.gateway_ip);
+        option += 4;
+        reply[option++] = 6;
+        reply[option++] = 4;
+        nic_write_be32(reply + option, context->config.gateway_ip);
+        option += 4;
+        reply[option++] = 28;
+        reply[option++] = 4;
+        nic_write_be32(reply + option, context->config.guest_ip | ~context->config.netmask);
+        option += 4;
+    }
+    reply[option++] = 255;
+    nat_emit_ipv4_udp_ethernet(
+        context,
+        0xFFFFFFFFFFFFULL,
+        context->config.gateway_ip,
+        67,
+        0xFFFFFFFFU,
+        68,
+        reply,
+        sizeof(reply)
+    );
+}
+
+static void nat_drain_tx_queue(NatContext_t *context) {
+    uint8_t frame[NAT_TX_FRAME_CAPACITY];
+    for (;;) {
+        size_t length = 0;
+        EnterCriticalSection(&context->queue_lock);
+        if (context->tx_count == 0 || nat_is_stopping(context)) {
+            LeaveCriticalSection(&context->queue_lock);
+            break;
+        }
+        length = context->tx_lengths[context->tx_head];
+        memcpy(frame, context->tx_frames[context->tx_head], length);
+        context->tx_head = (context->tx_head + 1U) % NAT_TX_QUEUE_CAPACITY;
+        context->tx_count--;
+        LeaveCriticalSection(&context->queue_lock);
+        nat_handle_guest_frame(context, frame, length);
+    }
+}
+
+static DWORD WINAPI nat_worker_thread(LPVOID argument) {
+    NatContext_t *context = (NatContext_t *)argument;
+    while (!nat_is_stopping(context)) {
+        nat_drain_tx_queue(context);
+        if (nat_is_stopping(context)) {
+            break;
+        }
+        uint64_t now = nat_now_ms();
+        nat_process_udp_timers(context, now);
+        nat_process_tcp_timers(context, now);
+        now = nat_now_ms();
+        uint64_t timeout = UINT64_MAX;
+        uint64_t udp_timeout = nat_udp_next_timeout(context, now);
+        uint64_t tcp_timeout = nat_tcp_next_timeout(context, now);
+        if (udp_timeout < timeout) {
+            timeout = udp_timeout;
+        }
+        if (tcp_timeout < timeout) {
+            timeout = tcp_timeout;
+        }
+        fd_set read_set;
+        fd_set write_set;
+        fd_set except_set;
+        FD_ZERO(&read_set);
+        FD_ZERO(&write_set);
+        FD_ZERO(&except_set);
+        FD_SET(context->wake_receiver, &read_set);
+        for (size_t index = 0; index < NAT_MAX_UDP_LISTENERS; index++) {
+            if (context->udp_listeners[index].used) {
+                FD_SET(context->udp_listeners[index].socket, &read_set);
+            }
+        }
+        for (size_t index = 0; index < NAT_MAX_UDP_FLOWS; index++) {
+            NatUdpFlow_t *flow = &context->udp_flows[index];
+            if (flow->used && !flow->shared_listener) {
+                FD_SET(flow->socket, &read_set);
+            }
+        }
+        nat_add_tcp_select_sets(context, &read_set, &write_set, &except_set);
+        struct timeval time_value;
+        struct timeval *timeout_pointer = NULL;
+        if (timeout != NAT_TIMEOUT_INFINITE) {
+            uint64_t milliseconds = timeout == 0 ? 1 : timeout;
+            if (milliseconds > 0x7FFFFFFFULL) {
+                milliseconds = 0x7FFFFFFFULL;
+            }
+            time_value.tv_sec = (long)(milliseconds / 1000U);
+            time_value.tv_usec = (long)((milliseconds % 1000U) * 1000U);
+            timeout_pointer = &time_value;
+        }
+        int ready = select(0, &read_set, &write_set, &except_set, timeout_pointer);
+        if (ready == SOCKET_ERROR) {
+            if (nat_is_stopping(context)) {
+                break;
+            }
+            Sleep(1);
+            continue;
+        }
+        if (ready > 0) {
+            if (FD_ISSET(context->wake_receiver, &read_set)) {
+                nat_drain_wake(context);
+            }
+            nat_process_udp_sockets(context, &read_set);
+            nat_process_tcp_sockets(context, &read_set, &write_set, &except_set);
+        }
+    }
+    return 0;
+}
+
+static void nat_cleanup_partial(NatContext_t *context, bool icmp_initialized, bool queue_initialized) {
+    if (icmp_initialized) {
+        nat_icmp_worker_shutdown(context);
+    }
+    nat_close_all_tcp(context);
+    nat_close_all_udp(context);
+    if (context->wake_receiver != INVALID_SOCKET) {
+        closesocket(context->wake_receiver);
+    }
+    if (context->wake_sender != INVALID_SOCKET) {
+        closesocket(context->wake_sender);
+    }
+    if (queue_initialized) {
+        DeleteCriticalSection(&context->queue_lock);
+    }
+    WSACleanup();
+    free(context);
+}
+
+bool nic_backend_nat_init(NicBackend_t *backend, const NicNatConfig_t *config) {
+    if (backend == NULL || !nat_validate_config(config)) {
+        return false;
+    }
+    WSADATA data;
+    if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
+        return false;
+    }
+    NatContext_t *context = (NatContext_t *)calloc(1, sizeof(*context));
+    if (context == NULL) {
+        WSACleanup();
+        return false;
+    }
+    context->backend = backend;
+    context->config = *config;
+    context->guest_mac = config->mac_address & 0xFFFFFFFFFFFFULL;
+    if (context->guest_mac == 0) {
+        context->guest_mac = 0x020000000001ULL;
+    }
+    context->gateway_mac = NAT_GATEWAY_MAC;
+    if (context->gateway_mac == context->guest_mac) {
+        context->gateway_mac ^= 1ULL;
+    }
+    context->wake_receiver = INVALID_SOCKET;
+    context->wake_sender = INVALID_SOCKET;
+    nat_resolve_upstream_dns(context);
+    InitializeCriticalSection(&context->queue_lock);
+    bool queue_initialized = true;
+    bool icmp_initialized = false;
+    for (size_t index = 0; index < NAT_MAX_UDP_FLOWS; index++) {
+        context->udp_flows[index].socket = INVALID_SOCKET;
+    }
+    for (size_t index = 0; index < NAT_MAX_TCP_FLOWS; index++) {
+        context->tcp_flows[index].host_socket = INVALID_SOCKET;
+    }
+
+    context->wake_receiver = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    context->wake_sender = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (context->wake_receiver == INVALID_SOCKET || context->wake_sender == INVALID_SOCKET) {
+        nat_cleanup_partial(context, false, queue_initialized);
+        return false;
+    }
+    struct sockaddr_in local = nat_sockaddr(0x7F000001U, 0);
+    if (bind(context->wake_receiver, (const struct sockaddr *)&local, sizeof(local)) != 0
+        || !nat_set_nonblocking(context->wake_receiver)
+        || !nat_set_nonblocking(context->wake_sender)) {
+        nat_cleanup_partial(context, false, queue_initialized);
+        return false;
+    }
+    int local_length = (int)sizeof(local);
+    if (getsockname(context->wake_receiver, (struct sockaddr *)&local, &local_length) != 0) {
+        nat_cleanup_partial(context, false, queue_initialized);
+        return false;
+    }
+    context->wake_port = nat_sockaddr_port(&local);
+    context->wake_address = nat_sockaddr(0x7F000001U, context->wake_port);
+
+    for (uint32_t index = 0; index < config->port_mapping_count; index++) {
+        const NicPortMapping_t *mapping = &config->port_mappings[index];
+        size_t listener_index = 0;
+        bool opened = mapping->protocol == 1
+            ? nat_open_tcp_listener(context, mapping, &listener_index)
+            : nat_open_udp_listener(context, mapping, &listener_index);
+        if (!opened) {
+            nat_cleanup_partial(context, false, queue_initialized);
+            return false;
+        }
+    }
+    if (!nat_icmp_worker_init(context)) {
+        nat_cleanup_partial(context, false, queue_initialized);
+        return false;
+    }
+    icmp_initialized = true;
+    context->worker_thread = CreateThread(NULL, 0, nat_worker_thread, context, 0, NULL);
+    if (context->worker_thread == NULL) {
+        nat_cleanup_partial(context, icmp_initialized, queue_initialized);
+        return false;
+    }
+    memset(backend, 0, sizeof(*backend));
+    backend->ops = &nat_backend_ops;
+    backend->context = context;
+    return true;
+}

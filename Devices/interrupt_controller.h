@@ -10,7 +10,7 @@
 #define INTC_MMIO_REGISTER_CLEAR 0x10ULL
 #define INTC_MMIO_REGISTER_TRIGGER 0x18ULL
 
-#define INTC_LINE_COUNT 4U
+#define INTC_LINE_COUNT 6U
 #define INTC_LINE_MASK ((1ULL << INTC_LINE_COUNT) - 1ULL)
 
 enum InterruptLine {
@@ -18,6 +18,8 @@ enum InterruptLine {
     INTC_LINE_DISK = 1,
     INTC_LINE_SOFTWARE = 2,
     INTC_LINE_KEYBOARD = 3,
+    INTC_LINE_RTC = 4,
+    INTC_LINE_NIC = 5,
 };
 
 typedef void (*InterruptNotifyFunction)(void *context);
