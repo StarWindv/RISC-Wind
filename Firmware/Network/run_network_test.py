@@ -101,7 +101,7 @@ class TestServices:
                 data, address = self.udp_echo.recvfrom(2048)
             except (socket.timeout, OSError):
                 continue
-            if data in (b"udp-out", b"wdos-udp"):
+            if data in (b"udp-out", b"wdos-udp", b"pico-udp", b"lua-udp"):
                 self.flags["udp_echo_used"] = True
             try:
                 self.udp_echo.sendto(data, address)
@@ -125,7 +125,7 @@ class TestServices:
                         break
                     if not data:
                         break
-                    if data in (b"tcp-out", b"wdos-tcp"):
+                    if data in (b"tcp-out", b"wdos-tcp", b"pico-tcp", b"lua-tcp\n"):
                         self.flags["tcp_echo_used"] = True
                     client.sendall(data)
             finally:
@@ -149,7 +149,7 @@ class TestServices:
     def inbound_tcp_thread(self):
         while not self.stop.is_set():
             client = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            client.settimeout(1.0)
+            client.settimeout(5.0)
             try:
                 client.connect(("127.0.0.1", self.host_tcp_in))
                 client.sendall(b"tcp-in")

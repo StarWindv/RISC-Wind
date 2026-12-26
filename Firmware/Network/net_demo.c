@@ -161,22 +161,25 @@ long entry(void) {
         return 1;
     }
     wind_puts("TCP SERVER READY\n");
-    int child = wind_accept(fd, &source_ip, &source_port);
-    if (child < 0) {
-        wind_puts("TCP ACCEPT FAIL\n");
-        return 1;
-    }
-    received = wind_recv(child, buffer, sizeof(buffer));
-    if (received <= 0) {
-        wind_puts("TCP IN FAIL\n");
-        return 1;
-    }
-    if (wind_send(child, buffer, (size_t)received) != received) {
-        wind_puts("TCP IN SEND FAIL\n");
-        return 1;
+    for (;;) {
+        int child = wind_accept(fd, &source_ip, &source_port);
+        if (child < 0) {
+            wind_puts("TCP ACCEPT FAIL\n");
+            return 1;
+        }
+        received = wind_recv(child, buffer, sizeof(buffer));
+        if (received > 0) {
+            if (wind_send(child, buffer, (size_t)received) != received) {
+                wind_puts("TCP IN SEND FAIL\n");
+                wind_socket_close(child);
+                return 1;
+            }
+            wind_socket_close(child);
+            break;
+        }
+        wind_socket_close(child);
     }
     wind_puts("TCP IN OK\n");
-    wind_socket_close(child);
     wind_socket_close(fd);
     wind_puts("NET DONE\n");
     return 0;

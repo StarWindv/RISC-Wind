@@ -69,18 +69,35 @@ static NatUdpFlow_t *nat_find_shared_flow(
     return NULL;
 }
 
-bool nat_open_udp_listener(NatContext_t *context, const NicPortMapping_t *mapping, size_t *listener_index) {
+bool nat_open_udp_listener(
+    NatContext_t *context,
+    const NicPortMapping_t *mapping,
+    size_t *listener_index,
+    int *last_error
+) {
     for (size_t index = 0; index < NAT_MAX_UDP_LISTENERS; index++) {
         if (context->udp_listeners[index].used) {
             continue;
         }
         SOCKET socket_handle = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         if (socket_handle == INVALID_SOCKET) {
+            if (last_error != NULL) {
+                *last_error = WSAGetLastError();
+            }
             return false;
         }
         struct sockaddr_in address = nat_sockaddr(0, mapping->host_port);
-        if (bind(socket_handle, (const struct sockaddr *)&address, sizeof(address)) != 0
-            || !nat_set_nonblocking(socket_handle)) {
+        if (bind(socket_handle, (const struct sockaddr *)&address, sizeof(address)) != 0) {
+            if (last_error != NULL) {
+                *last_error = WSAGetLastError();
+            }
+            closesocket(socket_handle);
+            return false;
+        }
+        if (!nat_set_nonblocking(socket_handle)) {
+            if (last_error != NULL) {
+                *last_error = WSAGetLastError();
+            }
             closesocket(socket_handle);
             return false;
         }
@@ -92,6 +109,9 @@ bool nat_open_udp_listener(NatContext_t *context, const NicPortMapping_t *mappin
         listener->host_port = mapping->host_port;
         *listener_index = index;
         return true;
+    }
+    if (last_error != NULL) {
+        *last_error = WSAEMFILE;
     }
     return false;
 }

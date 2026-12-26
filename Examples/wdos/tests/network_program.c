@@ -119,18 +119,25 @@ long entry(void) {
         return 1;
     }
     wind_puts("TCP SERVER READY\n");
-    long child = sys5(WDOS_SYSCALL_ACCEPT, fd, (long)&source_ip, (long)&source_port, 0, 0);
-    if (child < 0) {
-        wind_puts("TCP ACCEPT FAIL\n");
-        return 1;
-    }
-    received = sys5(WDOS_SYSCALL_RECV, child, (long)buffer, (long)sizeof(buffer), 0, 0);
-    if (received <= 0 || sys5(WDOS_SYSCALL_SEND, child, (long)buffer, received, 0, 0) != received) {
-        wind_puts("TCP IN FAIL\n");
-        return 1;
+    for (;;) {
+        long child = sys5(WDOS_SYSCALL_ACCEPT, fd, (long)&source_ip, (long)&source_port, 0, 0);
+        if (child < 0) {
+            wind_puts("TCP ACCEPT FAIL\n");
+            return 1;
+        }
+        received = sys5(WDOS_SYSCALL_RECV, child, (long)buffer, (long)sizeof(buffer), 0, 0);
+        if (received > 0) {
+            if (sys5(WDOS_SYSCALL_SEND, child, (long)buffer, received, 0, 0) != received) {
+                wind_puts("TCP IN SEND FAIL\n");
+                sys5(WDOS_SYSCALL_CLOSE, child, 0, 0, 0, 0);
+                return 1;
+            }
+            sys5(WDOS_SYSCALL_CLOSE, child, 0, 0, 0, 0);
+            break;
+        }
+        sys5(WDOS_SYSCALL_CLOSE, child, 0, 0, 0, 0);
     }
     wind_puts("TCP IN OK\n");
-    sys5(WDOS_SYSCALL_CLOSE, child, 0, 0, 0, 0);
     sys5(WDOS_SYSCALL_CLOSE, fd, 0, 0, 0, 0);
     wind_puts("WDOS NET DONE\n");
     return 0;

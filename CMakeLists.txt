@@ -351,6 +351,30 @@ if(WIND_GUEST_PYTHON AND WIND_CLANG AND EXISTS "${WIND_LLVM_WINDLLC}")
         --wdos-mkimage "$<TARGET_FILE:wdos_mkimage>"
         --wdos-put "$<TARGET_FILE:wdos_put>"
     )
+    add_test(NAME picolibc_network_test COMMAND "${WIND_GUEST_PYTHON}"
+        "${CMAKE_SOURCE_DIR}/Firmware/Network/run_picolibc_network_test.py"
+        --root "${CMAKE_SOURCE_DIR}"
+        --clang "${WIND_CLANG}"
+        --clang-resource-dir "${LLVM_RESOURCE_DIR}"
+        --windllc "${WIND_LLVM_WINDLLC}"
+        --windasm "$<TARGET_FILE:windasm>"
+        --windld "$<TARGET_FILE:windld>"
+        --emulator "$<TARGET_FILE:emulator>"
+    )
+    if(EXISTS "${CMAKE_SOURCE_DIR}/.repos/lua/onelua.c")
+        add_test(NAME wdos_lua_socket_test COMMAND "${WIND_GUEST_PYTHON}"
+            "${CMAKE_SOURCE_DIR}/Examples/wdos/tests/run_wdos_lua_socket_test.py"
+            --root "${CMAKE_SOURCE_DIR}"
+            --clang "${WIND_CLANG}"
+            --clang-resource-dir "${LLVM_RESOURCE_DIR}"
+            --windllc "${WIND_LLVM_WINDLLC}"
+            --windasm "$<TARGET_FILE:windasm>"
+            --windld "$<TARGET_FILE:windld>"
+            --emulator "$<TARGET_FILE:emulator>"
+            --wdos-mkimage "$<TARGET_FILE:wdos_mkimage>"
+            --wdos-put "$<TARGET_FILE:wdos_put>"
+        )
+    endif()
 else()
     message(STATUS "skipping guest firmware integration tests (need python, clang and windllc-llvm)")
 endif()

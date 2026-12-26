@@ -74,6 +74,12 @@ struct NicNatConfig {
 typedef struct NicNatConfig NicNatConfig_t;
 
 bool nic_backend_nat_init(NicBackend_t *backend, const NicNatConfig_t *config);
+bool nic_backend_nat_init_with_error(
+    NicBackend_t *backend,
+    const NicNatConfig_t *config,
+    char *error,
+    size_t error_size
+);
 bool nic_nat_validate_config(const NicNatConfig_t *config);
 
 #endif

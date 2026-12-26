@@ -150,9 +150,9 @@ static size_t wind_dhcp_build(
 }
 
 static int wind_dhcp_send(uint8_t message_type, uint32_t requested_ip, uint32_t server_ip) {
-    uint8_t message[WIND_DHCP_MESSAGE_SIZE];
+    static uint8_t message[WIND_DHCP_MESSAGE_SIZE];
+    static uint8_t datagram[8 + WIND_DHCP_MESSAGE_SIZE];
     size_t message_length = wind_dhcp_build(message, message_type, requested_ip, server_ip);
-    uint8_t datagram[8 + WIND_DHCP_MESSAGE_SIZE];
     wind_write_be16(datagram + 0, 68);
     wind_write_be16(datagram + 2, 67);
     wind_write_be16(datagram + 4, (uint16_t)(8 + message_length));

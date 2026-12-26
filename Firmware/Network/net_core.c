@@ -456,7 +456,7 @@ void wind_net_ethernet_input(const uint8_t *frame, size_t length) {
 int wind_net_poll_events(void) {
     wind_nic_irq_ack();
     int processed = 0;
-    uint8_t frame[WIND_NET_MAX_FRAME];
+    static uint8_t frame[WIND_NET_MAX_FRAME];
     for (;;) {
         size_t length = 0;
         int result = wind_nic_receive(frame, sizeof(frame), &length);

@@ -80,16 +80,29 @@ static void emulator_report(Terminal_t *terminal, const char *format, ...) {
 
 static bool nic_backend_from_config(
     NicBackend_t *backend,
-    const BootConfig_t *config
+    const BootConfig_t *config,
+    char *error,
+    size_t error_size
 ) {
+    if (error != NULL && error_size > 0) {
+        error[0] = '\0';
+    }
     switch (config->nic_backend) {
         case BOOT_NIC_BACKEND_NONE:
+            if (error != NULL && error_size > 0) {
+                snprintf(error, error_size, "no backend configured");
+            }
             return false;
-        case BOOT_NIC_BACKEND_LOOPBACK:
-            return nic_backend_loopback_init(backend);
+        case BOOT_NIC_BACKEND_LOOPBACK: {
+            bool ok = nic_backend_loopback_init(backend);
+            if (!ok && error != NULL && error_size > 0) {
+                snprintf(error, error_size, "loopback backend initialization failed");
+            }
+            return ok;
+        }
         case BOOT_NIC_BACKEND_UDP_VNET: {
             bool has_peer = config->vnet_peer_ip != 0 && config->vnet_peer_port != 0;
-            return nic_backend_udp_vnet_init(
+            bool ok = nic_backend_udp_vnet_init(
                 backend,
                 config->vnet_bind_ip,
                 config->vnet_bind_port,
@@ -97,6 +110,19 @@ static bool nic_backend_from_config(
                 config->vnet_peer_port,
                 has_peer
             );
+            if (!ok && error != NULL && error_size > 0) {
+                snprintf(
+                    error,
+                    error_size,
+                    "udp-vnet bind %u.%u.%u.%u:%u failed (port in use or bind error)",
+                    (unsigned int)(config->vnet_bind_ip >> 24) & 0xFFU,
+                    (unsigned int)(config->vnet_bind_ip >> 16) & 0xFFU,
+                    (unsigned int)(config->vnet_bind_ip >> 8) & 0xFFU,
+                    (unsigned int)config->vnet_bind_ip & 0xFFU,
+                    (unsigned int)config->vnet_bind_port
+                );
+            }
+            return ok;
         }
         case BOOT_NIC_BACKEND_NAT: {
             NicNatConfig_t nat;
@@ -114,9 +140,12 @@ static bool nic_backend_from_config(
                 nat.port_mappings[index].guest_port = config->port_mappings[index].guest_port;
                 nat.port_mappings[index].guest_ip = config->port_mappings[index].guest_ip;
             }
-            return nic_backend_nat_init(backend, &nat);
+            return nic_backend_nat_init_with_error(backend, &nat, error, error_size);
         }
         default:
+            if (error != NULL && error_size > 0) {
+                snprintf(error, error_size, "unknown backend %u", (unsigned int)config->nic_backend);
+            }
             return false;
     }
 }
@@ -229,8 +258,13 @@ int main(int argc, char **argv) {
     nic_device_attach_interrupt_controller(&nic_device, &interrupt_controller);
     keyboard_controller_attach_interrupt_controller(&keyboard_controller, &interrupt_controller);
     if (loader.config.nic_backend != BOOT_NIC_BACKEND_NONE) {
-        if (!nic_backend_from_config(&nic_backend, &loader.config)) {
-            emulator_report(&terminal, "[NIC] failed to initialize configured backend\n");
+        char nic_error[256];
+        if (!nic_backend_from_config(&nic_backend, &loader.config, nic_error, sizeof(nic_error))) {
+            if (nic_error[0] != '\0') {
+                emulator_report(&terminal, "[NIC] failed to initialize configured backend: %s\n", nic_error);
+            } else {
+                emulator_report(&terminal, "[NIC] failed to initialize configured backend\n");
+            }
             goto cleanup;
         }
         nic_backend_initialized = true;

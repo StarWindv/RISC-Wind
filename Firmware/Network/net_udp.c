@@ -27,7 +27,7 @@ int wind_udp_send(
         return WIND_NET_ERR_NETWORK;
     }
     uint16_t udp_length = (uint16_t)(8 + length);
-    uint8_t packet[1500];
+    static uint8_t packet[1500];
     wind_write_be16(packet + 0, source_port);
     wind_write_be16(packet + 2, destination_port);
     wind_write_be16(packet + 4, udp_length);

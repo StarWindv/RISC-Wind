@@ -122,7 +122,8 @@ int wind_dns_resolve(const char *name, uint32_t *ip_out) {
     if (wind_net_local_ip == 0 || wind_net_dns == 0) {
         return WIND_NET_ERR_NETWORK;
     }
-    uint8_t query[WIND_DNS_BUFFER_SIZE];
+    static uint8_t query[WIND_DNS_BUFFER_SIZE];
+    static uint8_t response[WIND_DNS_BUFFER_SIZE];
     wind_memset(query, 0, 12);
     uint16_t identifier = (uint16_t)(wind_net_now_ms() ^ 0x4D2U);
     if (identifier == 0) {
@@ -158,7 +159,6 @@ int wind_dns_resolve(const char *name, uint32_t *ip_out) {
         uint64_t deadline = wind_net_now_ms() + 1000ULL;
         while (wind_net_now_ms() < deadline) {
             if (wind_udp_has_data(socket)) {
-                uint8_t response[WIND_DNS_BUFFER_SIZE];
                 long received = wind_udp_receive(socket, response, sizeof(response), NULL, NULL);
                 if (received > 0) {
                     result = wind_dns_parse(response, (size_t)received, identifier, ip_out);

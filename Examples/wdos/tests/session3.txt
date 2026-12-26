@@ -7,7 +7,7 @@ run /m2_tiny.img a b c
 run /cproc.img -o /hello_cproc.qbe /examples/hello.c
 run /qbe.img -t wind -o /hello_cproc.s /hello_cproc.qbe
 run /windasm.img -c /hello_cproc.s -o /hello_cproc.rwo
-run /windld.img -T /picolibc/wdos_picolibc.ld -o /hello_cproc.img -e _start /hello_cproc.rwo /picolibc/wdos_picolibc.rwo /picolibc/wdos_multi3.rwo /picolibc/wdos_start.rwo /picolibc/libc.a /picolibc/libos-fallback.a
+run /windld.img -T /picolibc/wdos_picolibc.ld -o /hello_cproc.img -e _start /hello_cproc.rwo /picolibc/wdos_picolibc.rwo /picolibc/wdos_socket.rwo /picolibc/wdos_multi3.rwo /picolibc/wdos_start.rwo /picolibc/libc.a /picolibc/libos-fallback.a
 run /hello_cproc.img alpha beta
 cat /examples/tiny.c
 exit

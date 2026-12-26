@@ -1,6 +1,6 @@
 // Linker script for Wind C ABI programs linked against picolibc and run by wdos.
 // Mirrors picolibc's scripts/wind.ld symbol expectations, placed in the wdos
-// program area (see Examples/wdos/wdos.md). The default addresses leave a
+// program area (see docs/wdos/picolibc.md). The default addresses leave a
 // 10 MiB .text region and a 2 MiB .data/.rodata region for large programs.
 ENTRY(_start)
 SECTIONS {

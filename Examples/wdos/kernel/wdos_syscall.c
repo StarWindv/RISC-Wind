@@ -466,6 +466,23 @@ static long syscall_recvfrom(
     return result;
 }
 
+static long syscall_resolve(uint64_t name_address, uint64_t ip_pointer) {
+    if (name_address == 0 || ip_pointer == 0 || (ip_pointer & 7ULL) != 0) {
+        return -WDOS_EINVAL;
+    }
+    long ready = wdos_network_ready();
+    if (ready != 0) {
+        return ready;
+    }
+    uint32_t ip = 0;
+    int result = wind_dns_resolve((const char *)(uintptr_t)name_address, &ip);
+    if (result != WIND_NET_OK) {
+        return wdos_net_error(result);
+    }
+    *(volatile uint64_t *)(uintptr_t)ip_pointer = ip;
+    return 0;
+}
+
 static long syscall_close(uint64_t fd) {
     if (fd >= (uint64_t)WDOS_SOCKET_FD_BASE) {
         int index = wdos_socket_index(fd);
@@ -823,6 +840,8 @@ long wdos_syscall_dispatch(
             return syscall_sendto(argument0, argument1, argument2, argument3, argument4);
         case WDOS_SYSCALL_RECVFROM:
             return syscall_recvfrom(argument0, argument1, argument2, argument3, argument4);
+        case WDOS_SYSCALL_RESOLVE:
+            return syscall_resolve(argument0, argument1);
         case WDOS_SYSCALL_EXIT:
             return 0;
         default:

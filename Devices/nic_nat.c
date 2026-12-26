@@ -1,5 +1,7 @@
 #include "./nic_nat_internal.h"
 
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -439,17 +441,76 @@ static void nat_cleanup_partial(NatContext_t *context, bool icmp_initialized, bo
     free(context);
 }
 
-bool nic_backend_nat_init(NicBackend_t *backend, const NicNatConfig_t *config) {
+static void nat_set_error(char *error, size_t error_size, const char *format, ...) {
+    if (error == NULL || error_size == 0) {
+        return;
+    }
+    va_list arguments;
+    va_start(arguments, format);
+    vsnprintf(error, error_size, format, arguments);
+    va_end(arguments);
+}
+
+static void nat_format_winsock_error(int code, char *buffer, size_t buffer_size) {
+    if (buffer == NULL || buffer_size == 0) {
+        return;
+    }
+    const char *text = "socket error";
+    switch (code) {
+        case WSAEADDRINUSE:
+            text = "address already in use";
+            break;
+        case WSAEACCES:
+            text = "permission denied";
+            break;
+        case WSAEADDRNOTAVAIL:
+            text = "address not available";
+            break;
+        case WSAEINVAL:
+            text = "invalid argument";
+            break;
+        case WSAEMFILE:
+            text = "too many open sockets";
+            break;
+        case WSAENOBUFS:
+            text = "no buffer space available";
+            break;
+        case WSAENETDOWN:
+            text = "network is down";
+            break;
+        case WSAENOTSOCK:
+            text = "not a socket";
+            break;
+        case WSANOTINITIALISED:
+            text = "Winsock not initialized";
+            break;
+        default:
+            break;
+    }
+    snprintf(buffer, buffer_size, "%s (WSA %d)", text, code);
+}
+
+bool nic_backend_nat_init_with_error(
+    NicBackend_t *backend,
+    const NicNatConfig_t *config,
+    char *error,
+    size_t error_size
+) {
+    nat_set_error(error, error_size, "");
     if (backend == NULL || !nat_validate_config(config)) {
+        nat_set_error(error, error_size, "invalid NAT configuration");
         return false;
     }
     WSADATA data;
-    if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
+    int startup_error = WSAStartup(MAKEWORD(2, 2), &data);
+    if (startup_error != 0) {
+        nat_set_error(error, error_size, "WSAStartup failed (WSA %d)", startup_error);
         return false;
     }
     NatContext_t *context = (NatContext_t *)calloc(1, sizeof(*context));
     if (context == NULL) {
         WSACleanup();
+        nat_set_error(error, error_size, "out of memory");
         return false;
     }
     context->backend = backend;
@@ -478,19 +539,29 @@ bool nic_backend_nat_init(NicBackend_t *backend, const NicNatConfig_t *config) {
     context->wake_receiver = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     context->wake_sender = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (context->wake_receiver == INVALID_SOCKET || context->wake_sender == INVALID_SOCKET) {
+        int code = WSAGetLastError();
         nat_cleanup_partial(context, false, queue_initialized);
+        nat_set_error(error, error_size, "cannot create wake sockets (WSA %d)", code);
         return false;
     }
     struct sockaddr_in local = nat_sockaddr(0x7F000001U, 0);
-    if (bind(context->wake_receiver, (const struct sockaddr *)&local, sizeof(local)) != 0
-        || !nat_set_nonblocking(context->wake_receiver)
-        || !nat_set_nonblocking(context->wake_sender)) {
+    if (bind(context->wake_receiver, (const struct sockaddr *)&local, sizeof(local)) != 0) {
+        int code = WSAGetLastError();
         nat_cleanup_partial(context, false, queue_initialized);
+        nat_set_error(error, error_size, "cannot bind wake socket (WSA %d)", code);
+        return false;
+    }
+    if (!nat_set_nonblocking(context->wake_receiver) || !nat_set_nonblocking(context->wake_sender)) {
+        int code = WSAGetLastError();
+        nat_cleanup_partial(context, false, queue_initialized);
+        nat_set_error(error, error_size, "cannot configure wake sockets (WSA %d)", code);
         return false;
     }
     int local_length = (int)sizeof(local);
     if (getsockname(context->wake_receiver, (struct sockaddr *)&local, &local_length) != 0) {
+        int code = WSAGetLastError();
         nat_cleanup_partial(context, false, queue_initialized);
+        nat_set_error(error, error_size, "cannot query wake socket (WSA %d)", code);
         return false;
     }
     context->wake_port = nat_sockaddr_port(&local);
@@ -499,26 +570,43 @@ bool nic_backend_nat_init(NicBackend_t *backend, const NicNatConfig_t *config) {
     for (uint32_t index = 0; index < config->port_mapping_count; index++) {
         const NicPortMapping_t *mapping = &config->port_mappings[index];
         size_t listener_index = 0;
+        int code = 0;
         bool opened = mapping->protocol == 1
-            ? nat_open_tcp_listener(context, mapping, &listener_index)
-            : nat_open_udp_listener(context, mapping, &listener_index);
+            ? nat_open_tcp_listener(context, mapping, &listener_index, &code)
+            : nat_open_udp_listener(context, mapping, &listener_index, &code);
         if (!opened) {
+            char detail[128];
+            nat_format_winsock_error(code, detail, sizeof(detail));
             nat_cleanup_partial(context, false, queue_initialized);
+            nat_set_error(
+                error,
+                error_size,
+                "cannot bind %s host port %u: %s",
+                mapping->protocol == 1 ? "tcp" : "udp",
+                (unsigned int)mapping->host_port,
+                detail
+            );
             return false;
         }
     }
     if (!nat_icmp_worker_init(context)) {
         nat_cleanup_partial(context, false, queue_initialized);
+        nat_set_error(error, error_size, "cannot start ICMP worker thread");
         return false;
     }
     icmp_initialized = true;
     context->worker_thread = CreateThread(NULL, 0, nat_worker_thread, context, 0, NULL);
     if (context->worker_thread == NULL) {
         nat_cleanup_partial(context, icmp_initialized, queue_initialized);
+        nat_set_error(error, error_size, "cannot start NAT worker thread");
         return false;
     }
     memset(backend, 0, sizeof(*backend));
     backend->ops = &nat_backend_ops;
     backend->context = context;
     return true;
+}
+
+bool nic_backend_nat_init(NicBackend_t *backend, const NicNatConfig_t *config) {
+    return nic_backend_nat_init_with_error(backend, config, NULL, 0);
 }

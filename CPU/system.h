@@ -7,7 +7,7 @@
 #define CPU_MODE_USER 0U
 #define CPU_MODE_SUPERVISOR 1U
 
-/* STATUS register bits (see arch-guide.md: 系统控制与特权) */
+/* STATUS register bits (see docs/architecture/cpu-system.md) */
 #define CPU_STATUS_IE (1ULL << 0)
 #define CPU_STATUS_PIE (1ULL << 1)
 #define CPU_STATUS_MODE (1ULL << 2)

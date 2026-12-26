@@ -507,6 +507,8 @@ class Builder:
             "WIND_WINDLD": self.windld,
             "WIND_PICOLIBC_BUILD": str(self.picolibc_build),
         })
+        if self.clang_resource_dir:
+            env["WIND_CLANG_RESOURCE_DIR"] = self.clang_resource_dir
         return env
 
     def ensure_picolibc_build(self) -> Path:
@@ -551,6 +553,7 @@ class Builder:
         objects: list[Path] = []
         for source in [
             LIBC_DIR / "wdos_picolibc.c",
+            LIBC_DIR / "wdos_socket.c",
             LIBC_DIR / "wdos_multi3.c",
         ]:
             output = self.toolchain_dir / f"{source.stem}.rwo"
@@ -698,20 +701,8 @@ class Builder:
         return image
 
     def build_lua(self) -> Path:
-        if not LUA_DIR.exists():
-            raise SystemExit("wdos build: .repos/lua is missing; Lua cannot be built")
-        source = LUA_DIR / "onelua.c"
-        if not source.exists():
-            raise SystemExit("wdos build: .repos/lua/onelua.c is missing")
-        output = self.toolchain_dir / "lua_wind.rwo"
-        self.compile_wind_c(
-            source,
-            output,
-            extra_flags=["-DLUA_USE_JUMPTABLE=0"],
-        )
-        image = self.out_dir / "lua.img"
-        self.link_picolibc_image(image, [output])
-        return image
+        import build_lua
+        return build_lua.build_lua(self)
 
     def build_quickjs(self) -> Path:
         if not QUICKJS_DIR.exists():

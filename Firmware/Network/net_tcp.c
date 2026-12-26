@@ -58,7 +58,7 @@ static int wind_tcp_emit(
     if (source_ip == 0) {
         return WIND_NET_ERR_NETWORK;
     }
-    uint8_t packet[1500];
+    static uint8_t packet[1500];
     wind_write_be16(packet + 0, socket->local_port);
     wind_write_be16(packet + 2, socket->peer_port);
     wind_write_be32(packet + 4, sequence);
@@ -98,7 +98,7 @@ static int wind_tcp_send_reset(
     if (source_ip == 0) {
         return WIND_NET_ERR_NETWORK;
     }
-    uint8_t packet[WIND_TCP_HEADER_SIZE];
+    static uint8_t packet[WIND_TCP_HEADER_SIZE];
     wind_memset(packet, 0, sizeof(packet));
     wind_write_be16(packet + 0, source_port);
     wind_write_be16(packet + 2, destination_port);

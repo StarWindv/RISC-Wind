@@ -22,7 +22,7 @@ static void wind_icmp_send_reply(
     const uint8_t *request,
     size_t length
 ) {
-    uint8_t reply[1500];
+    static uint8_t reply[1500];
     if (length > sizeof(reply)) {
         length = sizeof(reply);
     }
@@ -77,7 +77,7 @@ int wind_icmp_send_echo(
     if (length > 1472) {
         return WIND_NET_ERR_INVALID;
     }
-    uint8_t message[1500];
+    static uint8_t message[1500];
     message[0] = 8;
     message[1] = 0;
     message[2] = 0;

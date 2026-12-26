@@ -289,7 +289,12 @@ void nat_process_udp_sockets(
 uint64_t nat_udp_next_timeout(const NatContext_t *context, uint64_t now_ms);
 void nat_process_udp_timers(NatContext_t *context, uint64_t now_ms);
 void nat_close_all_udp(NatContext_t *context);
-bool nat_open_udp_listener(NatContext_t *context, const NicPortMapping_t *mapping, size_t *listener_index);
+bool nat_open_udp_listener(
+    NatContext_t *context,
+    const NicPortMapping_t *mapping,
+    size_t *listener_index,
+    int *last_error
+);
 
 void nat_handle_tcp_guest(NatContext_t *context, const struct NatIpv4View *ip, const struct NatTcpView *tcp);
 void nat_process_tcp_sockets(
@@ -302,7 +307,12 @@ void nat_add_tcp_select_sets(NatContext_t *context, fd_set *read_set, fd_set *wr
 uint64_t nat_tcp_next_timeout(const NatContext_t *context, uint64_t now_ms);
 void nat_process_tcp_timers(NatContext_t *context, uint64_t now_ms);
 void nat_close_all_tcp(NatContext_t *context);
-bool nat_open_tcp_listener(NatContext_t *context, const NicPortMapping_t *mapping, size_t *listener_index);
+bool nat_open_tcp_listener(
+    NatContext_t *context,
+    const NicPortMapping_t *mapping,
+    size_t *listener_index,
+    int *last_error
+);
 
 void nat_handle_local_icmp(NatContext_t *context, const struct NatIpv4View *ip);
 void nat_send_external_icmp(NatContext_t *context, const struct NatIpv4View *ip);
