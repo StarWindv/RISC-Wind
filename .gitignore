@@ -7,3 +7,4 @@
 Agent.md
 /M2-Planet/
 *__pycache__*
+!*templates*
