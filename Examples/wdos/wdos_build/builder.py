@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from . import paths, runner
-from .manifest import load_manifest, module_by_id, resolve_layout
+from .manifest import load_manifest, module_by_id, resolve_file_layout, resolve_layout
 from .model import InstallSpec
 from .paths import resolve_repo_path
 
@@ -358,7 +358,9 @@ class Builder:
     def resolve_install_dos_path(self, spec: InstallSpec) -> str:
         if spec.dos_path is not None:
             dos_path = spec.dos_path
-            return dos_path if dos_path.startswith("/") else "/" + dos_path
+            if not dos_path.startswith("/"):
+                dos_path = "/" + dos_path
+            return resolve_file_layout(self.manifest, dos_path)
         if spec.artifact_id is None or spec.stem is None:
             raise SystemExit("wdos build: install spec is missing artifact id or stem")
         layout = self.resolve_layout(

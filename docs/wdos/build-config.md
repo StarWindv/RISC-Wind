@@ -64,13 +64,30 @@ wdos 的构建由 JSON 清单 `Examples/wdos/build_manifest.json` 驱动, 数据
 3. `layout.default`;
 4. 产物内置默认值.
 
-每个条目支持两个字符串字段:
+每个条目支持以下字段:
 
 - `path`: wdos ext2 镜像内的目录, 例如 `/`、`/bin`、`/lang/lua`; 缺少前导 `/` 会自动补齐, 支持多级目录;
-- `suffix`: 文件名后缀, 例如 `.img`、`.bin`、`.wd`; 缺少前导 `.` 会自动补齐.
+- `suffix`: 文件名后缀, 例如 `.img`、`.bin`、`.wd`; 缺少前导 `.` 会自动补齐;
+- `strip_suffix`: 可选布尔值; 为 `true` 时去掉文件名后缀 (例如 `lua.img` 生成 `lua`), 优先于 `suffix`.
 
-字段为空字符串或未配置时向下回退到默认值. 因此 `"suffix": ""` 会使用内置默认后缀 (镜像 `.img`、对象 `.rwo`、静态库 `.a`),
-不会生成无后缀文件. 若指定 `path` 与 `suffix`, 最终镜像路径为 `<path>/<stem><suffix>`.
+`path`/`suffix` 字段为空字符串或未配置时向下回退到默认值. 因此 `"suffix": ""` 会使用内置默认后缀
+(镜像 `.img`、对象 `.rwo`、静态库 `.a`), 不会生成无后缀文件; 需要无后缀时请使用 `"strip_suffix": true`.
+若指定 `path` 与 `suffix`, 最终镜像路径为 `<path>/<stem><suffix>`.
+
+静态安装文件可通过 `layout.files` 按原始镜像路径重定位 (键为导入时的绝对路径), 例如:
+
+```json
+{
+  "layout": {
+    "files": {
+      "/app.ld": {"path": "/script"},
+      "/m2.ld": {"path": "/script", "suffix": ".ld"}
+    }
+  }
+}
+```
+
+`layout.files` 同样支持 `"*"` 与 `layout.default` 回退; 未匹配的静态文件保持原路径.
 
 内置默认布局 (不配置时与原构建完全一致):
 
@@ -89,5 +106,5 @@ wdos 的构建由 JSON 清单 `Examples/wdos/build_manifest.json` 驱动, 数据
 - `wdos.img`、`bootloader.img`、`keyboard_firmware.img` 是 host 侧启动输入, 不进入 ext2 卷, 名称固定;
 - 独立程序/解释器镜像的 host 输出文件名会跟随解析后的后缀 (例如 `hello.wd`、`lua.bin`);
   `.rwo`/`.a` 中间产物仍使用原文件名链接, 只有写入镜像时的路径与后缀变化;
-- `m2libc/`、`picolibc/include/`、`examples/` 等未编译的静态文件不参与 `layout` 覆盖, 其目标目录在对应子模块清单中配置;
+- `m2libc/`、`picolibc/include/`、`examples/` 等未编译的静态文件默认保持子模块清单配置的目标目录, 可用 `layout.files` 按原始镜像路径覆盖;
 - 更改 `.rwo`/`.a` 或链接脚本的镜像内路径/后缀后, 镜像内编译命令不会自动改写, 使用 guest 工具链时需保持路径一致.

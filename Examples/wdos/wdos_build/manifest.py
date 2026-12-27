@@ -150,6 +150,12 @@ def validate_manifest(manifest: dict[str, Any]) -> None:
                             f"wdos build: layout field '{namespace}.{entry_name}.{field}' "
                             "must be a string"
                         )
+                strip_suffix = entry.get("strip_suffix")
+                if strip_suffix is not None and not isinstance(strip_suffix, bool):
+                    raise SystemExit(
+                        f"wdos build: layout field '{namespace}.{entry_name}.strip_suffix' "
+                        "must be a boolean"
+                    )
 
 
 def module_by_id(manifest: dict[str, Any], module_id: str) -> dict[str, Any]:
@@ -296,6 +302,19 @@ def _pick_field(layers: list[Any], key: str) -> str:
     return ""
 
 
+def _pick_flag(layers: list[Any], key: str) -> bool:
+    for layer in layers:
+        if not isinstance(layer, dict):
+            continue
+        value = layer.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, bool):
+            raise SystemExit(f"wdos build: layout field '{key}' must be a boolean")
+        return value
+    return False
+
+
 def resolve_layout(
     manifest: dict[str, Any],
     artifact_id: str,
@@ -317,5 +336,32 @@ def resolve_layout(
     raw_path = _pick_field(layers, "path")
     raw_suffix = _pick_field(layers, "suffix")
     directory = normalize_dos_directory(raw_path) if raw_path else normalize_dos_directory(default_path)
-    suffix = normalize_suffix(raw_suffix) if raw_suffix else normalize_suffix(default_suffix)
+    if _pick_flag(layers, "strip_suffix"):
+        suffix = ""
+    else:
+        suffix = normalize_suffix(raw_suffix) if raw_suffix else normalize_suffix(default_suffix)
     return ResolvedLayout(directory=directory, suffix=suffix)
+
+
+def resolve_file_layout(manifest: dict[str, Any], dos_path: str) -> str:
+    normalized = normalize_dos_directory(dos_path)
+    if normalized == "/":
+        return normalized
+    directory, separator, name = normalized.rpartition("/")
+    if not separator:
+        directory = "/"
+    dot = name.rfind(".")
+    if dot > 0:
+        stem = name[:dot]
+        suffix = name[dot:]
+    else:
+        stem = name
+        suffix = ""
+    layout = resolve_layout(
+        manifest,
+        normalized,
+        namespace="files",
+        default_path=directory or "/",
+        default_suffix=suffix,
+    )
+    return layout.dos_path(stem)

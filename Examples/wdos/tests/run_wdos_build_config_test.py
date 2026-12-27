@@ -38,6 +38,7 @@ def main():
     sys.path.insert(0, str(root / "Examples" / "wdos"))
     from wdos_build.manifest import (
         load_manifest,
+        resolve_file_layout,
         resolve_layout,
         select_submodules,
         validate_module_files,
@@ -70,6 +71,8 @@ def main():
             raise RuntimeError(
                 f"default layout for {artifact_id}: {layout.dos_path(artifact_id)} != {expected}"
             )
+    if resolve_file_layout(default_manifest, "/app.ld") != "/app.ld":
+        raise RuntimeError("default static file layout changed unexpectedly")
 
     config_path = work / "config.json"
     config_path.write_text(
@@ -86,6 +89,11 @@ def main():
                         "lua": {"path": "/lang", "suffix": ".bin"},
                         "qjs": {"path": "/js", "suffix": ""},
                         "wdos_picolibc": {"path": "", "suffix": ""},
+                        "tree": {"path": "/bin", "strip_suffix": True},
+                    },
+                    "files": {
+                        "/app.ld": {"path": "/script"},
+                        "/m2.ld": {"path": "/script", "suffix": ".ld"},
                     },
                 },
             },
@@ -122,6 +130,18 @@ def main():
             raise RuntimeError(
                 f"custom layout for {artifact_id}: {layout.dos_path(artifact_id)} != {expected}"
             )
+    stripped = resolve_layout(custom_manifest, "tree", default_suffix=".img")
+    if stripped.suffix != "" or stripped.dos_path("tree") != "/bin/tree":
+        raise RuntimeError(f"strip_suffix not honored: {stripped}")
+    expected_file_layouts = {
+        "/app.ld": "/script/app.ld",
+        "/m2.ld": "/script/m2.ld",
+        "/picolibc/wdos_picolibc.ld": "/picolibc/wdos_picolibc.ld",
+    }
+    for original, expected in expected_file_layouts.items():
+        actual = resolve_file_layout(custom_manifest, original)
+        if actual != expected:
+            raise RuntimeError(f"custom file layout for {original}: {actual} != {expected}")
 
     disabled_path = work / "disabled.json"
     disabled_path.write_text(
