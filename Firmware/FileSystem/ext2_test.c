@@ -23,8 +23,10 @@ typedef struct MemDevice {
     uint8_t **pages;
     bool fail_reads;
     bool fail_writes;
+    bool read_only;
     bool use_time;
     uint64_t now;
+    uint64_t write_attempts;
 } MemDevice;
 
 static uint8_t *mem_page(MemDevice *device, uint64_t block) {
@@ -50,6 +52,7 @@ static int mem_read(void *context, uint64_t block, void *buffer) {
 
 static int mem_write(void *context, uint64_t block, const void *buffer) {
     MemDevice *device = (MemDevice *)context;
+    device->write_attempts++;
     if (device->fail_writes || block >= device->block_count) {
         return 1;
     }
@@ -92,6 +95,7 @@ static Ext2Device mem_ext2_device(MemDevice *device) {
     result.read_block = mem_read;
     result.write_block = mem_write;
     result.get_time = device->use_time ? mem_time : NULL;
+    result.read_only = device->read_only;
     return result;
 }
 
@@ -985,6 +989,107 @@ static void test_timestamps(void) {
     mem_device_destroy(&device);
 }
 
+static void test_read_only_mount(void) {
+    printf("== read-only mount skips metadata writes ==\n");
+    MemDevice device;
+    test_check(mem_device_init(&device, 600), "allocate read-only test device");
+    device.use_time = true;
+    device.now = 1000;
+    Ext2Device raw = mem_ext2_device(&device);
+    Ext2FormatOptions options;
+    memset(&options, 0, sizeof(options));
+    options.block_count = 512;
+    options.blocks_per_group = 128;
+    test_check(ext2_format(&raw, &options) == EXT2_OK, "format read-only test volume");
+
+    Ext2Volume *volume = volume_new();
+    test_check(volume != NULL, "allocate read-only test volume");
+    test_check(ext2_mount(volume, &raw, 0) == EXT2_OK, "mount read-only test volume for setup");
+    device.now = 1200;
+    Ext2File file;
+    test_check(ext2_create_file(volume, EXT2_ROOT_INODE, "blob.bin", &file) == EXT2_OK, "create read-only test file");
+    uint8_t block[EXT2_BLOCK_SIZE];
+    uint64_t written = 0;
+    bool write_ok = true;
+    for (uint32_t index = 0; index < 20; index++) {
+        for (uint32_t byte = 0; byte < EXT2_BLOCK_SIZE; byte++) {
+            block[byte] = (uint8_t)(index * 17U + byte);
+        }
+        if (ext2_file_write(
+                &file,
+                (uint64_t)index * EXT2_BLOCK_SIZE,
+                block,
+                EXT2_BLOCK_SIZE,
+                &written
+            ) != EXT2_OK || written != EXT2_BLOCK_SIZE) {
+            write_ok = false;
+            break;
+        }
+    }
+    test_check(write_ok, "write multi-block file");
+    test_check(ext2_close(&file) == EXT2_OK, "close multi-block file");
+    uint32_t inode = 0;
+    test_check(
+        ext2_resolve(volume, EXT2_ROOT_INODE, "/blob.bin", &inode) == EXT2_OK,
+        "resolve multi-block file before read-only mount"
+    );
+    Ext2Stat stat;
+    test_check(
+        ext2_get_stat(volume, inode, &stat) == EXT2_OK && stat.atime == 1200,
+        "record atime before read-only mount"
+    );
+    device.now = 1300;
+    test_check(ext2_unmount(volume) == EXT2_OK, "unmount read-only setup volume");
+
+    device.read_only = true;
+    device.fail_writes = true;
+    device.write_attempts = 0;
+    device.now = 2000;
+    raw = mem_ext2_device(&device);
+    test_check(ext2_mount(volume, &raw, 0) == EXT2_OK, "mount read-only device");
+    test_check(device.write_attempts == 0, "read-only mount does not write");
+    test_check(
+        ext2_resolve(volume, EXT2_ROOT_INODE, "/blob.bin", &inode) == EXT2_OK,
+        "resolve multi-block file on read-only mount"
+    );
+    test_check(ext2_open(volume, inode, &file) == EXT2_OK, "open multi-block file on read-only mount");
+    uint64_t read_bytes = 0;
+    bool read_ok = true;
+    for (uint32_t index = 0; index < 20; index++) {
+        uint8_t verify[EXT2_BLOCK_SIZE];
+        if (ext2_file_read(
+                &file,
+                (uint64_t)index * EXT2_BLOCK_SIZE,
+                verify,
+                EXT2_BLOCK_SIZE,
+                &read_bytes
+            ) != EXT2_OK || read_bytes != EXT2_BLOCK_SIZE) {
+            read_ok = false;
+            break;
+        }
+        for (uint32_t byte = 0; byte < EXT2_BLOCK_SIZE; byte++) {
+            if (verify[byte] != (uint8_t)(index * 17U + byte)) {
+                read_ok = false;
+                break;
+            }
+        }
+        if (!read_ok) {
+            break;
+        }
+    }
+    test_check(read_ok, "read multi-block file on read-only mount");
+    test_check(ext2_close(&file) == EXT2_OK, "close multi-block file on read-only mount");
+    test_check(
+        ext2_get_stat(volume, inode, &stat) == EXT2_OK && stat.atime == 1200,
+        "read-only read preserves atime"
+    );
+    test_check(device.write_attempts == 0, "read-only reads do not write metadata");
+    test_check(ext2_unmount(volume) == EXT2_OK, "unmount read-only volume");
+    test_check(device.write_attempts == 0, "read-only unmount does not write");
+    free(volume);
+    mem_device_destroy(&device);
+}
+
 int main(void) {
     test_basic_volume();
     test_large_volume();
@@ -992,6 +1097,7 @@ int main(void) {
     test_corruption_repair();
     test_resize_volume();
     test_timestamps();
+    test_read_only_mount();
     if (failures != 0) {
         fprintf(stderr, "%d ext2 test(s) failed (%d checks)\n", failures, checks_run);
         return 1;

@@ -52,6 +52,7 @@ typedef struct Ext2Device {
     Ext2ReadBlockFunction read_block;
     Ext2WriteBlockFunction write_block;
     Ext2TimeFunction get_time;
+    bool read_only;
 } Ext2Device;
 
 typedef struct Ext2CacheEntry {

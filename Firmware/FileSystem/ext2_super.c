@@ -74,6 +74,9 @@ int ext2_group_desc_write(Ext2Volume *volume, uint32_t group, const uint8_t *des
 }
 
 int ext2_update_super_counts(Ext2Volume *volume) {
+    if (volume != NULL && volume->device.read_only) {
+        return EXT2_OK;
+    }
     uint8_t *block = ext2_cache_get(volume, 0);
     if (block == NULL) {
         return EXT2_ERR_IO;
@@ -179,7 +182,7 @@ int ext2_mount(Ext2Volume *volume, const Ext2Device *device, uint64_t first_bloc
     volume->cache[0].valid = 1;
     volume->cache[0].dirty = 0;
     volume->cache_clock = 1;
-    if (volume->device.get_time != NULL) {
+    if (!volume->device.read_only && volume->device.get_time != NULL) {
         ext2_put_le32(
             volume->cache_data[0] + EXT2_SUPER_OFFSET + EXT2_SUPER_MTIME,
             ext2_now(volume)

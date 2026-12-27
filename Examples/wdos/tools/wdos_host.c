@@ -273,6 +273,7 @@ Ext2Device wdos_host_ext2_device(WdosHostDisk *disk) {
     device.read_block = wdos_host_disk_read;
     device.write_block = wdos_host_disk_write;
     device.get_time = wdos_host_time;
+    device.read_only = !disk->writable;
     return device;
 }
 

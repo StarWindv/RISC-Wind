@@ -121,7 +121,7 @@ int ext2_file_read(Ext2File *file, uint64_t offset, void *buffer, uint64_t lengt
         remaining -= chunk;
         *bytes_read += chunk;
     }
-    if (volume->device.get_time != NULL) {
+    if (!volume->device.read_only && volume->device.get_time != NULL) {
         ext2_put_le32(file->inode_data + EXT2_INODE_ATIME, ext2_now(volume));
         file->dirty = 1;
     }
