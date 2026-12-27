@@ -33,6 +33,7 @@
 typedef struct LuaSocketHandle {
     int fd;
     int is_udp;
+    int connected;
     double timeout;
     char local_ip[16];
     int local_port;
@@ -58,6 +59,9 @@ static void close_handle(LuaSocketHandle *handle) {
     if (handle != NULL && handle->fd >= 0) {
         close(handle->fd);
         handle->fd = -1;
+    }
+    if (handle != NULL) {
+        handle->connected = 0;
     }
 }
 
@@ -150,6 +154,10 @@ static LuaSocketHandle *push_handle(lua_State *L, const char *metatable, int is_
 }
 
 static int tcp_connect_handle(lua_State *L, LuaSocketHandle *handle, const char *host, int port) {
+    if (handle->connected) {
+        push_error(L, "already connected");
+        return -1;
+    }
     struct sockaddr_in target;
     char error_text[128];
     if (resolve_target(L, host, port, SOCK_STREAM, 0, &target, error_text, sizeof(error_text)) < 0) {
@@ -165,6 +173,7 @@ static int tcp_connect_handle(lua_State *L, LuaSocketHandle *handle, const char 
         return -1;
     }
     store_sockaddr(handle, &target, 1);
+    handle->connected = 1;
     return 0;
 }
 
@@ -280,6 +289,7 @@ static int lua_tcp_accept(lua_State *L) {
     }
     LuaSocketHandle *child = push_handle(L, TCP_METATABLE, 0);
     child->fd = client;
+    child->connected = 1;
     store_sockaddr(child, &peer, 1);
     return 1;
 }
@@ -780,6 +790,8 @@ int luaopen_wind_socket(lua_State *L) {
     create_metatable(L, TCP_METATABLE, tcp_methods);
     create_metatable(L, UDP_METATABLE, udp_methods);
     luaL_newlib(L, socket_functions);
+    lua_pushliteral(L, "LuaSocket 3.0-rc1 (Wind)");
+    lua_setfield(L, -2, "_VERSION");
     lua_newtable(L);
     luaL_setfuncs(L, dns_functions, 0);
     lua_setfield(L, -2, "dns");
