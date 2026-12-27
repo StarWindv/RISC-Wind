@@ -128,6 +128,8 @@ int wdos_run_program(WdosShell *shell, const char *normalized, int argc, char **
 
 // RTC-backed wall clock (wdos_time.c).
 void wdos_time_get(uint64_t *seconds, uint64_t *nanoseconds);
+uint64_t wdos_time_seconds(void);
+uint64_t wdos_time_adapter(void *context);
 
 // Program syscalls (wdos_syscall.c).
 void wdos_syscalls_begin(WdosShell *shell, uint64_t heap_base);

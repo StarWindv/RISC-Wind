@@ -43,3 +43,15 @@ void wdos_time_get(uint64_t *seconds, uint64_t *nanoseconds) {
     *seconds = current_second;
     *nanoseconds = (elapsed * 1000000000ULL) / clock_frequency;
 }
+
+uint64_t wdos_time_seconds(void) {
+    uint64_t seconds = 0;
+    uint64_t nanoseconds = 0;
+    wdos_time_get(&seconds, &nanoseconds);
+    return seconds;
+}
+
+uint64_t wdos_time_adapter(void *context) {
+    (void)context;
+    return wdos_time_seconds();
+}

@@ -761,7 +761,7 @@ int wdos_cmd_stat(WdosShell *shell, int argc, char **argv) {
         wdos_shell_error(shell, "stat", argv[1], result);
         return 1;
     }
-    char line[WDOS_PATH_MAX + 96];
+    char line[WDOS_PATH_MAX + 256];
     WdosBuffer buffer;
     wdos_buffer_init(&buffer, line, sizeof(line));
     wdos_buffer_append_str(&buffer, "path:  ");
@@ -785,6 +785,15 @@ int wdos_cmd_stat(WdosShell *shell, int argc, char **argv) {
     wdos_buffer_append_str(&buffer, "blocks:");
     wdos_buffer_append_uint(&buffer, stat.blocks_bytes);
     wdos_buffer_append_str(&buffer, " bytes\n");
+    wdos_buffer_append_str(&buffer, "atime: ");
+    wdos_buffer_append_uint(&buffer, stat.atime);
+    wdos_buffer_append_char(&buffer, '\n');
+    wdos_buffer_append_str(&buffer, "mtime: ");
+    wdos_buffer_append_uint(&buffer, stat.mtime);
+    wdos_buffer_append_char(&buffer, '\n');
+    wdos_buffer_append_str(&buffer, "ctime: ");
+    wdos_buffer_append_uint(&buffer, stat.ctime);
+    wdos_buffer_append_char(&buffer, '\n');
     wdos_output_write(&shell->output, buffer.data, buffer.length);
     return 0;
 }

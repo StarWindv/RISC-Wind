@@ -351,6 +351,20 @@ if(WIND_GUEST_PYTHON AND WIND_CLANG AND EXISTS "${WIND_LLVM_WINDLLC}")
         --wdos-mkimage "$<TARGET_FILE:wdos_mkimage>"
         --wdos-put "$<TARGET_FILE:wdos_put>"
     )
+    if(EXISTS "${CMAKE_SOURCE_DIR}/.repos/picolibc")
+        add_test(NAME wdos_fs_api_test COMMAND "${WIND_GUEST_PYTHON}"
+            "${CMAKE_SOURCE_DIR}/Examples/wdos/tests/run_wdos_fs_api_test.py"
+            --root "${CMAKE_SOURCE_DIR}"
+            --clang "${WIND_CLANG}"
+            --clang-resource-dir "${LLVM_RESOURCE_DIR}"
+            --windllc "${WIND_LLVM_WINDLLC}"
+            --windasm "$<TARGET_FILE:windasm>"
+            --windld "$<TARGET_FILE:windld>"
+            --emulator "$<TARGET_FILE:emulator>"
+            --wdos-mkimage "$<TARGET_FILE:wdos_mkimage>"
+            --wdos-put "$<TARGET_FILE:wdos_put>"
+        )
+    endif()
     add_test(NAME wdos_build_config_test COMMAND "${WIND_GUEST_PYTHON}"
         "${CMAKE_SOURCE_DIR}/Examples/wdos/tests/run_wdos_build_config_test.py"
         --root "${CMAKE_SOURCE_DIR}"

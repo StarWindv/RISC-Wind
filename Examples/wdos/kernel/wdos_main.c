@@ -64,6 +64,7 @@ long entry(void) {
     device.context = NULL;
     device.read_block = wdos_disk_read_adapter;
     device.write_block = wdos_disk_write_adapter;
+    device.get_time = wdos_time_adapter;
 
     uint64_t volume_start = 0;
     uint64_t volume_blocks = 0;

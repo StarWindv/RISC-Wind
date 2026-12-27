@@ -121,6 +121,10 @@ int ext2_file_read(Ext2File *file, uint64_t offset, void *buffer, uint64_t lengt
         remaining -= chunk;
         *bytes_read += chunk;
     }
+    if (volume->device.get_time != NULL) {
+        ext2_put_le32(file->inode_data + EXT2_INODE_ATIME, ext2_now(volume));
+        file->dirty = 1;
+    }
     return EXT2_OK;
 }
 
@@ -189,6 +193,9 @@ int ext2_file_write(
     if (*bytes_written > 0 && position > old_size) {
         ext2_inode_set_size_value(file->inode_data, mode, position);
     }
+    if (*bytes_written > 0 && volume->device.get_time != NULL) {
+        ext2_inode_touch_times(file->inode_data, ext2_now(volume));
+    }
     int commit_result = ext2_inode_write(volume, file->inode, file->inode_data);
     if (commit_result != EXT2_OK) {
         return commit_result;
@@ -247,6 +254,9 @@ int ext2_file_truncate(Ext2File *file, uint64_t new_size) {
             return result;
         }
     }
+    if (volume->device.get_time != NULL) {
+        ext2_inode_touch_times(file->inode_data, ext2_now(volume));
+    }
     result = ext2_inode_write(volume, file->inode, file->inode_data);
     if (result != EXT2_OK) {
         return result;
@@ -282,8 +292,10 @@ int ext2_create_file(Ext2Volume *volume, uint32_t directory_inode, const char *n
     for (uint32_t index = 0; index < EXT2_INODE_CORE_SIZE; index++) {
         inode_data[index] = 0;
     }
+    uint32_t now = ext2_now(volume);
     ext2_put_le16(inode_data + EXT2_INODE_MODE, EXT2_DEFAULT_FILE_MODE);
     ext2_put_le16(inode_data + EXT2_INODE_LINKS_COUNT, 1);
+    ext2_inode_set_times_value(inode_data, now, now, now);
     result = ext2_inode_write(volume, inode, inode_data);
     if (result != EXT2_OK) {
         ext2_free_inode(volume, inode, false);
@@ -345,6 +357,9 @@ int ext2_delete_file(Ext2Volume *volume, uint32_t directory_inode, const char *n
     uint16_t links = ext2_le16(inode_data + EXT2_INODE_LINKS_COUNT);
     if (links > 1U) {
         ext2_put_le16(inode_data + EXT2_INODE_LINKS_COUNT, (uint16_t)(links - 1U));
+        if (volume->device.get_time != NULL) {
+            ext2_put_le32(inode_data + EXT2_INODE_CTIME, ext2_now(volume));
+        }
         return ext2_inode_write(volume, inode, inode_data);
     }
     return ext2_release_inode(volume, inode, false);
@@ -377,8 +392,10 @@ int ext2_mkdir(Ext2Volume *volume, uint32_t directory_inode, const char *name, u
     for (uint32_t index = 0; index < EXT2_INODE_CORE_SIZE; index++) {
         inode_data[index] = 0;
     }
+    uint32_t now = ext2_now(volume);
     ext2_put_le16(inode_data + EXT2_INODE_MODE, EXT2_DEFAULT_DIR_MODE);
     ext2_put_le16(inode_data + EXT2_INODE_LINKS_COUNT, 2);
+    ext2_inode_set_times_value(inode_data, now, now, now);
 
     uint32_t physical = 0;
     result = ext2_inode_map_block(volume, inode_data, 0, true, group, &physical);
@@ -599,6 +616,9 @@ int ext2_rename(
             uint16_t links = ext2_le16(target_data + EXT2_INODE_LINKS_COUNT);
             if (links > 1U) {
                 ext2_put_le16(target_data + EXT2_INODE_LINKS_COUNT, (uint16_t)(links - 1U));
+                if (volume->device.get_time != NULL) {
+                    ext2_put_le32(target_data + EXT2_INODE_CTIME, ext2_now(volume));
+                }
                 result = ext2_inode_write(volume, target_inode, target_data);
             } else {
                 result = ext2_release_inode(volume, target_inode, false);
@@ -647,6 +667,14 @@ int ext2_rename(
         ext2_put_le16(directory_data + EXT2_INODE_LINKS_COUNT, (uint16_t)(new_links + 1U));
         result = ext2_inode_write(volume, new_directory_inode, directory_data);
     }
+    if (result == EXT2_OK && volume->device.get_time != NULL) {
+        uint8_t source_times[EXT2_INODE_CORE_SIZE];
+        result = ext2_inode_read(volume, source_inode, source_times);
+        if (result == EXT2_OK) {
+            ext2_put_le32(source_times + EXT2_INODE_CTIME, ext2_now(volume));
+            result = ext2_inode_write(volume, source_inode, source_times);
+        }
+    }
     return result;
 }
 
@@ -665,7 +693,28 @@ int ext2_get_stat(Ext2Volume *volume, uint32_t inode, Ext2Stat *stat_out) {
     stat_out->links_count = ext2_le16(inode_data + EXT2_INODE_LINKS_COUNT);
     stat_out->size = ext2_inode_size_of(inode_data, mode);
     stat_out->blocks_bytes = (uint64_t)ext2_le32(inode_data + EXT2_INODE_BLOCKS) * 512U;
+    stat_out->atime = ext2_le32(inode_data + EXT2_INODE_ATIME);
+    stat_out->mtime = ext2_le32(inode_data + EXT2_INODE_MTIME);
+    stat_out->ctime = ext2_le32(inode_data + EXT2_INODE_CTIME);
     return EXT2_OK;
+}
+
+int ext2_set_times(Ext2Volume *volume, uint32_t inode, uint64_t atime, uint64_t mtime) {
+    if (volume == NULL || inode == 0) {
+        return EXT2_ERR_INVALID;
+    }
+    if (atime > 0xFFFFFFFFULL || mtime > 0xFFFFFFFFULL) {
+        return EXT2_ERR_RANGE;
+    }
+    uint8_t inode_data[EXT2_INODE_CORE_SIZE];
+    int result = ext2_inode_read(volume, inode, inode_data);
+    if (result != EXT2_OK) {
+        return result;
+    }
+    ext2_put_le32(inode_data + EXT2_INODE_ATIME, (uint32_t)atime);
+    ext2_put_le32(inode_data + EXT2_INODE_MTIME, (uint32_t)mtime);
+    ext2_put_le32(inode_data + EXT2_INODE_CTIME, ext2_now(volume));
+    return ext2_inode_write(volume, inode, inode_data);
 }
 
 int ext2_resolve(Ext2Volume *volume, uint32_t start_inode, const char *path, uint32_t *inode_out) {

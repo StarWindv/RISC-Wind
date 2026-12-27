@@ -636,6 +636,91 @@ static void fill_file_stat(WdosFileStat *output, const Ext2Stat *stat) {
     }
     output->size = stat->size;
     output->blocks_bytes = stat->blocks_bytes;
+    output->atime = stat->atime;
+    output->mtime = stat->mtime;
+    output->ctime = stat->ctime;
+}
+
+static long syscall_resolve_parent(
+    uint64_t path_address,
+    uint32_t *parent_inode_out,
+    char *leaf,
+    size_t leaf_capacity
+) {
+    if (active_shell == NULL || !active_shell->volume_mounted || path_address == 0) {
+        return -WDOS_EINVAL;
+    }
+    const char *path = (const char *)(uintptr_t)path_address;
+    char normalized[WDOS_PATH_MAX];
+    if (!wdos_path_normalize(active_shell->cwd_path, path, normalized, sizeof(normalized))) {
+        return -WDOS_ENAMETOOLONG;
+    }
+    char parent_path[WDOS_PATH_MAX];
+    if (!wdos_path_split_parent(
+            normalized,
+            parent_path,
+            sizeof(parent_path),
+            leaf,
+            leaf_capacity
+        )) {
+        return -WDOS_EINVAL;
+    }
+    uint32_t parent_inode = 0;
+    int result = ext2_resolve(active_shell->volume, EXT2_ROOT_INODE, parent_path, &parent_inode);
+    if (result != EXT2_OK) {
+        return syscall_error(result);
+    }
+    Ext2Stat parent_stat;
+    result = ext2_get_stat(active_shell->volume, parent_inode, &parent_stat);
+    if (result != EXT2_OK) {
+        return syscall_error(result);
+    }
+    if ((parent_stat.mode & EXT2_MODE_TYPE_MASK) != EXT2_MODE_DIR) {
+        return -WDOS_ENOTDIR;
+    }
+    *parent_inode_out = parent_inode;
+    return 0;
+}
+
+static long syscall_mkdir(uint64_t path_address, uint64_t mode_value) {
+    (void)mode_value;
+    char leaf[WDOS_PATH_MAX];
+    uint32_t parent_inode = 0;
+    long prepared = syscall_resolve_parent(path_address, &parent_inode, leaf, sizeof(leaf));
+    if (prepared != 0) {
+        return prepared;
+    }
+    int result = ext2_mkdir(active_shell->volume, parent_inode, leaf, NULL);
+    return syscall_error(result);
+}
+
+static long syscall_rmdir(uint64_t path_address) {
+    char leaf[WDOS_PATH_MAX];
+    uint32_t parent_inode = 0;
+    long prepared = syscall_resolve_parent(path_address, &parent_inode, leaf, sizeof(leaf));
+    if (prepared != 0) {
+        return prepared;
+    }
+    int result = ext2_rmdir(active_shell->volume, parent_inode, leaf);
+    return syscall_error(result);
+}
+
+static long syscall_utime(uint64_t path_address, uint64_t atime, uint64_t mtime) {
+    if (active_shell == NULL || !active_shell->volume_mounted || path_address == 0) {
+        return -WDOS_EINVAL;
+    }
+    const char *path = (const char *)(uintptr_t)path_address;
+    char normalized[WDOS_PATH_MAX];
+    if (!wdos_path_normalize(active_shell->cwd_path, path, normalized, sizeof(normalized))) {
+        return -WDOS_ENAMETOOLONG;
+    }
+    uint32_t inode = 0;
+    int result = ext2_resolve(active_shell->volume, EXT2_ROOT_INODE, normalized, &inode);
+    if (result != EXT2_OK) {
+        return syscall_error(result);
+    }
+    result = ext2_set_times(active_shell->volume, inode, atime, mtime);
+    return syscall_error(result);
 }
 
 static long syscall_stat(uint64_t path_address, uint64_t output_address) {
@@ -698,6 +783,9 @@ static int readdir_visitor(const char *name, uint8_t file_type, uint32_t inode, 
     state->output->file_type = file_type;
     state->output->size = stat.size;
     state->output->blocks_bytes = stat.blocks_bytes;
+    state->output->atime = stat.atime;
+    state->output->mtime = stat.mtime;
+    state->output->ctime = stat.ctime;
     state->found = true;
     return 1;
 }
@@ -820,6 +908,12 @@ long wdos_syscall_dispatch(
             return syscall_stat(argument0, argument1);
         case WDOS_SYSCALL_READDIR:
             return syscall_readdir(argument0, argument1, argument2);
+        case WDOS_SYSCALL_MKDIR:
+            return syscall_mkdir(argument0, argument1);
+        case WDOS_SYSCALL_RMDIR:
+            return syscall_rmdir(argument0);
+        case WDOS_SYSCALL_UTIME:
+            return syscall_utime(argument0, argument1, argument2);
         case WDOS_SYSCALL_TIME:
             return syscall_time(argument0);
         case WDOS_SYSCALL_SOCKET:

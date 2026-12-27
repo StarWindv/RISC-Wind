@@ -68,7 +68,8 @@ static void ext2_format_build_superblock(
     const char *volume_name,
     uint32_t free_blocks,
     uint32_t free_inodes,
-    uint32_t inodes_count
+    uint32_t inodes_count,
+    uint32_t now
 ) {
     for (uint32_t index = 0; index < EXT2_SUPER_SIZE; index++) {
         super[index] = 0;
@@ -84,13 +85,15 @@ static void ext2_format_build_superblock(
     ext2_put_le32(super + EXT2_SUPER_BLOCKS_PER_GROUP, plan->blocks_per_group);
     ext2_put_le32(super + EXT2_SUPER_FRAGS_PER_GROUP, plan->blocks_per_group);
     ext2_put_le32(super + EXT2_SUPER_INODES_PER_GROUP, plan->inodes_per_group);
+    ext2_put_le32(super + EXT2_SUPER_MTIME, now);
+    ext2_put_le32(super + EXT2_SUPER_WTIME, now);
     ext2_put_le16(super + EXT2_SUPER_MNT_COUNT, 0);
     ext2_put_le16(super + EXT2_SUPER_MAX_MNT_COUNT, 0xFFFFU);
     ext2_put_le16(super + EXT2_SUPER_OFFSET_MAGIC, EXT2_SUPER_MAGIC);
     ext2_put_le16(super + EXT2_SUPER_STATE, EXT2_SUPER_STATE_VALID);
     ext2_put_le16(super + EXT2_SUPER_ERRORS, EXT2_SUPER_ERRORS_CONTINUE);
     ext2_put_le16(super + EXT2_SUPER_MINOR_REV_LEVEL, 0);
-    ext2_put_le32(super + EXT2_SUPER_LASTCHECK, 0);
+    ext2_put_le32(super + EXT2_SUPER_LASTCHECK, now);
     ext2_put_le32(super + EXT2_SUPER_CREATOR_OS, EXT2_CREATOR_LINUX);
     ext2_put_le32(super + EXT2_SUPER_REV_LEVEL, EXT2_DYNAMIC_REV);
     ext2_put_le16(super + EXT2_SUPER_DEF_RESUID, 0);
@@ -168,12 +171,13 @@ static int ext2_format_write(
     return device->write_block(device->context, first_block + block, buffer) == 0 ? EXT2_OK : EXT2_ERR_IO;
 }
 
-static void ext2_format_root_inode(uint8_t *inode, uint32_t root_block) {
+static void ext2_format_root_inode(uint8_t *inode, uint32_t root_block, uint32_t now) {
     for (uint32_t index = 0; index < EXT2_INODE_CORE_SIZE; index++) {
         inode[index] = 0;
     }
     ext2_put_le16(inode + EXT2_INODE_MODE, EXT2_DEFAULT_DIR_MODE);
     ext2_put_le32(inode + EXT2_INODE_SIZE, EXT2_BLOCK_SIZE);
+    ext2_inode_set_times_value(inode, now, now, now);
     ext2_put_le16(inode + EXT2_INODE_LINKS_COUNT, 2);
     ext2_put_le32(inode + EXT2_INODE_BLOCKS, EXT2_BLOCK_SIZE / 512U);
     ext2_put_le32(inode + EXT2_INODE_BLOCK, root_block);
@@ -267,6 +271,7 @@ int ext2_format(const Ext2Device *device, const Ext2FormatOptions *options) {
     }
     uint32_t free_inodes = (uint32_t)inodes_count - (plan.first_ino - 1U);
 
+    uint32_t now = ext2_device_now(device);
     uint8_t buffer[EXT2_BLOCK_SIZE];
     uint8_t super[EXT2_SUPER_SIZE];
     ext2_format_build_superblock(
@@ -275,7 +280,8 @@ int ext2_format(const Ext2Device *device, const Ext2FormatOptions *options) {
         options->volume_name,
         free_blocks,
         free_inodes,
-        (uint32_t)inodes_count
+        (uint32_t)inodes_count,
+        now
     );
 
     for (uint32_t group = 0; group < plan.group_count; group++) {
@@ -359,7 +365,7 @@ int ext2_format(const Ext2Device *device, const Ext2FormatOptions *options) {
             }
             if (group == 0 && table_block == 0) {
                 uint8_t root_inode[EXT2_INODE_CORE_SIZE];
-                ext2_format_root_inode(root_inode, layout.data_start);
+                ext2_format_root_inode(root_inode, layout.data_start, now);
                 uint32_t root_offset = (EXT2_ROOT_INODE - 1U) * plan.inode_size;
                 for (uint32_t index = 0; index < EXT2_INODE_CORE_SIZE; index++) {
                     buffer[root_offset + index] = root_inode[index];

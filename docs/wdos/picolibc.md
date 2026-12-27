@@ -27,10 +27,12 @@ clang 生成 LLVM IR -> windllc-llvm 生成 WindAssembly -> windasm 汇编为 .r
 `wdos_picolibc.c`:
 
 - `brk`/`sbrk`: 堆通过 wdos `brk` syscall 动态增长, 上限为 `memory_size - 0x100000`;
-- `isatty`, `tcgetattr`/`tcsetattr`, `ioctl(TIOCGWINSZ)`, `ftruncate`, `gettimeofday` (RTC 时间);
+- `isatty`, `tcgetattr`/`tcsetattr`, `ioctl(TIOCGWINSZ)`, `ftruncate`, `gettimeofday`/`clock_gettime` (RTC 时间);
+- 文件与目录: `stat`/`lstat` (含 atime/mtime/ctime), `utime`, `mkdir`, `rmdir`, `opendir`/`readdir`/`closedir`, `mkdtemp`;
+  `chmod` 为空操作, 不实施权限检查;
 - 跟踪通过 `fopen`/`fdopen` 打开的缓冲流, 在 `exit`/`_exit` 与 `fflush(NULL)` 时刷新所有流 (含 stdout/stderr),
   解决 picolibc 未启用全局流注册表时的输出截断;
-- 当前未实现 `fstat` (返回 `EBADF`) 与目录/进程相关接口.
+- 当前未实现 `fstat` (返回 `EBADF`) 与进程相关接口.
 
 `wdos_socket.c`:
 

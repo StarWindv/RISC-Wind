@@ -2,6 +2,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #ifdef _WIN32
 #include <direct.h>
@@ -260,11 +261,18 @@ int wdos_host_disk_write(void *context, uint64_t block, const void *buffer) {
     return fflush(disk->file) == 0 ? 0 : -1;
 }
 
+static uint64_t wdos_host_time(void *context) {
+    (void)context;
+    time_t now = time(NULL);
+    return now > 0 ? (uint64_t)now : 0;
+}
+
 Ext2Device wdos_host_ext2_device(WdosHostDisk *disk) {
     Ext2Device device;
     device.context = disk;
     device.read_block = wdos_host_disk_read;
     device.write_block = wdos_host_disk_write;
+    device.get_time = wdos_host_time;
     return device;
 }
 

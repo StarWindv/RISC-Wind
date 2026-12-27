@@ -42,11 +42,16 @@ enum Ext2Result {
 // added by the driver.
 typedef int (*Ext2ReadBlockFunction)(void *context, uint64_t block, void *buffer);
 typedef int (*Ext2WriteBlockFunction)(void *context, uint64_t block, const void *buffer);
+// Wall-clock callback: returns seconds since the Unix epoch. The driver uses
+// it for inode and superblock timestamps; leaving it NULL disables timestamp
+// updates.
+typedef uint64_t (*Ext2TimeFunction)(void *context);
 
 typedef struct Ext2Device {
     void *context;
     Ext2ReadBlockFunction read_block;
     Ext2WriteBlockFunction write_block;
+    Ext2TimeFunction get_time;
 } Ext2Device;
 
 typedef struct Ext2CacheEntry {
@@ -108,6 +113,9 @@ typedef struct Ext2Stat {
     uint32_t links_count;
     uint64_t size;
     uint64_t blocks_bytes;
+    uint64_t atime;
+    uint64_t mtime;
+    uint64_t ctime;
 } Ext2Stat;
 
 #define EXT2_MODE_TYPE_MASK 0xF000U
@@ -161,6 +169,9 @@ int ext2_resize(const Ext2Device *device, uint64_t first_block, uint64_t new_blo
 // Resolve path against start_inode (absolute paths start at the root inode).
 int ext2_resolve(Ext2Volume *volume, uint32_t start_inode, const char *path, uint32_t *inode_out);
 int ext2_get_stat(Ext2Volume *volume, uint32_t inode, Ext2Stat *stat_out);
+// Set access and modification times (Unix epoch seconds); ctime is updated to
+// the current time from the device callback.
+int ext2_set_times(Ext2Volume *volume, uint32_t inode, uint64_t atime, uint64_t mtime);
 
 // Open an existing inode as a file handle.
 int ext2_open(Ext2Volume *volume, uint32_t inode, Ext2File *file);

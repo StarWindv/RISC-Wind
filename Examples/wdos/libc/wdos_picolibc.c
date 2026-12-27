@@ -7,6 +7,7 @@
 #pragma clang diagnostic pop
 #endif
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -24,6 +25,7 @@
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
+#include <utime.h>
 
 #include "../include/wdos_abi.h"
 
@@ -152,6 +154,241 @@ int rename(const char *oldpath, const char *newpath) {
         0,
         0
     ));
+}
+
+int mkdir(const char *path, mode_t mode) {
+    (void)mode;
+    if (path == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    return (int)syscall_or_errno(raw_syscall(
+        WDOS_SYSCALL_MKDIR,
+        (long)(uintptr_t)path,
+        0,
+        0,
+        0,
+        0
+    ));
+}
+
+int rmdir(const char *path) {
+    if (path == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    return (int)syscall_or_errno(raw_syscall(
+        WDOS_SYSCALL_RMDIR,
+        (long)(uintptr_t)path,
+        0,
+        0,
+        0,
+        0
+    ));
+}
+
+int chmod(const char *path, mode_t mode) {
+    (void)path;
+    (void)mode;
+    return 0;
+}
+
+int utime(const char *path, const struct utimbuf *times) {
+    if (path == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    uint64_t atime = 0;
+    uint64_t mtime = 0;
+    if (times != NULL) {
+        if (times->actime < 0 || times->modtime < 0) {
+            errno = EINVAL;
+            return -1;
+        }
+        atime = (uint64_t)times->actime;
+        mtime = (uint64_t)times->modtime;
+    } else {
+        struct timeval now;
+        if (gettimeofday(&now, NULL) != 0) {
+            return -1;
+        }
+        atime = (uint64_t)now.tv_sec;
+        mtime = atime;
+    }
+    return (int)syscall_or_errno(raw_syscall(
+        WDOS_SYSCALL_UTIME,
+        (long)(uintptr_t)path,
+        (long)atime,
+        (long)mtime,
+        0,
+        0
+    ));
+}
+
+char *mkdtemp(char *path) {
+    static uint64_t counter = 0;
+    if (path == NULL) {
+        errno = EINVAL;
+        return NULL;
+    }
+    size_t length = strlen(path);
+    if (length < 6) {
+        errno = EINVAL;
+        return NULL;
+    }
+    char *suffix = path + length - 6;
+    if (memcmp(suffix, "XXXXXX", 6) != 0) {
+        errno = EINVAL;
+        return NULL;
+    }
+    const char alphabet[] = "abcdefghijklmnopqrstuvwxyz0123456789";
+    for (unsigned int attempt = 0; attempt < 128; attempt++) {
+        uint64_t value = counter++;
+        struct timeval now;
+        if (gettimeofday(&now, NULL) == 0) {
+            value ^= ((uint64_t)now.tv_sec << 32) ^ (uint64_t)now.tv_usec;
+        }
+        for (unsigned int index = 0; index < 6; index++) {
+            unsigned int sample = (unsigned int)((value >> (index * 6)) % (sizeof(alphabet) - 1));
+            suffix[index] = alphabet[sample];
+        }
+        if (mkdir(path, 0700) == 0) {
+            return path;
+        }
+        if (errno != EEXIST) {
+            return NULL;
+        }
+    }
+    errno = EEXIST;
+    return NULL;
+}
+
+static int wdos_stat_path(const char *path, WdosFileStat *output) {
+    if (path == NULL || output == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    long result = raw_syscall(
+        WDOS_SYSCALL_STAT,
+        (long)(uintptr_t)path,
+        (long)(uintptr_t)output,
+        0,
+        0,
+        0
+    );
+    if (result < 0) {
+        errno = (int)(-result);
+        return -1;
+    }
+    return 0;
+}
+
+static void wdos_fill_stat(struct stat *status, const WdosFileStat *source) {
+    memset(status, 0, sizeof(*status));
+    status->st_dev = 1;
+    status->st_ino = (ino_t)source->inode;
+    status->st_mode = (mode_t)source->mode;
+    status->st_nlink = (nlink_t)source->links_count;
+    status->st_size = (off_t)source->size;
+    status->st_blksize = 4096;
+    status->st_blocks = (blkcnt_t)((source->blocks_bytes + 511ULL) / 512ULL);
+    status->st_atim.tv_sec = (time_t)source->atime;
+    status->st_atim.tv_nsec = 0;
+    status->st_mtim.tv_sec = (time_t)source->mtime;
+    status->st_mtim.tv_nsec = 0;
+    status->st_ctim.tv_sec = (time_t)source->ctime;
+    status->st_ctim.tv_nsec = 0;
+}
+
+int stat(const char *path, struct stat *status) {
+    if (status == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    WdosFileStat wdos_status;
+    memset(&wdos_status, 0, sizeof(wdos_status));
+    if (wdos_stat_path(path, &wdos_status) != 0) {
+        return -1;
+    }
+    wdos_fill_stat(status, &wdos_status);
+    return 0;
+}
+
+int lstat(const char *path, struct stat *status) {
+    return stat(path, status);
+}
+
+DIR *opendir(const char *name) {
+    WdosFileStat status;
+    memset(&status, 0, sizeof(status));
+    if (wdos_stat_path(name, &status) != 0) {
+        return NULL;
+    }
+    if ((status.mode & S_IFMT) != S_IFDIR) {
+        errno = ENOTDIR;
+        return NULL;
+    }
+    DIR *directory = (DIR *)calloc(1, sizeof(*directory));
+    if (directory == NULL) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    directory->fd = (int)status.inode;
+    directory->offset = 0;
+    return directory;
+}
+
+struct dirent *readdir(DIR *directory) {
+    WdosDirEntry entry;
+    if (directory == NULL) {
+        errno = EINVAL;
+        return NULL;
+    }
+    memset(&entry, 0, sizeof(entry));
+    long result = raw_syscall(
+        WDOS_SYSCALL_READDIR,
+        (long)directory->fd,
+        (long)directory->offset,
+        (long)(uintptr_t)&entry,
+        0,
+        0
+    );
+    if (result < 0) {
+        errno = (int)(-result);
+        return NULL;
+    }
+    if (result == 1) {
+        return NULL;
+    }
+    directory->offset++;
+    memset(&directory->dirent, 0, sizeof(directory->dirent));
+    directory->dirent.d_ino = (ino_t)entry.inode;
+    uint32_t type = entry.mode & S_IFMT;
+    if (type == S_IFDIR) {
+        directory->dirent.d_type = DT_DIR;
+    } else if (type == S_IFREG) {
+        directory->dirent.d_type = DT_REG;
+    } else if (type == S_IFLNK) {
+        directory->dirent.d_type = DT_LNK;
+    } else {
+        directory->dirent.d_type = DT_UNKNOWN;
+    }
+    size_t length = strlen(entry.name);
+    if (length >= sizeof(directory->dirent.d_name)) {
+        length = sizeof(directory->dirent.d_name) - 1;
+    }
+    memcpy(directory->dirent.d_name, entry.name, length);
+    directory->dirent.d_name[length] = '\0';
+    return &directory->dirent;
+}
+
+int closedir(DIR *directory) {
+    if (directory == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    free(directory);
+    return 0;
 }
 
 int system(const char *command) {
@@ -322,6 +559,21 @@ int gettimeofday(struct timeval *__restrict now, void *__restrict tz) {
     }
     now->tv_sec = (time_t)result[0];
     now->tv_usec = (suseconds_t)(result[1] / 1000ULL);
+    return 0;
+}
+
+int clock_gettime(clockid_t clock_id, struct timespec *tp) {
+    (void)clock_id;
+    if (tp == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    struct timeval now;
+    if (gettimeofday(&now, NULL) != 0) {
+        return -1;
+    }
+    tp->tv_sec = now.tv_sec;
+    tp->tv_nsec = (long)now.tv_usec * 1000L;
     return 0;
 }
 

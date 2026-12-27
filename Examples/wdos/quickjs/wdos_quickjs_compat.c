@@ -1,10 +1,9 @@
 // wdos platform compatibility layer for QuickJS's quickjs-libc.
 //
 // wdos is a single-tasking Supervisor-mode DOS: it has no processes, dynamic
-// libraries, directory syscalls, or pollable kernel descriptors.  The functions
-// below keep the quickjs-libc OS module linkable and make the waker setup work;
-// unsupported process/filesystem operations report ENOSYS instead of pretending
-// to succeed.
+// libraries, or pollable kernel descriptors. The functions below keep the
+// quickjs-libc OS module linkable and make the waker setup work; unsupported
+// process/filesystem operations report ENOSYS instead of pretending to succeed.
 
 #include "quickjs.h"
 
@@ -93,50 +92,6 @@ int chdir(const char *path) {
     return wdos_enosys();
 }
 
-int mkdir(const char *path, mode_t mode) {
-    (void)path;
-    (void)mode;
-    return wdos_enosys();
-}
-
-int rmdir(const char *path) {
-    (void)path;
-    return wdos_enosys();
-}
-
-int stat(const char *path, struct stat *status) {
-    (void)path;
-    if (status != NULL) {
-        memset(status, 0, sizeof(*status));
-    }
-    return wdos_enosys();
-}
-
-int lstat(const char *path, struct stat *status) {
-    (void)path;
-    if (status != NULL) {
-        memset(status, 0, sizeof(*status));
-    }
-    return wdos_enosys();
-}
-
-DIR *opendir(const char *name) {
-    (void)name;
-    errno = ENOSYS;
-    return NULL;
-}
-
-struct dirent *readdir(DIR *directory) {
-    (void)directory;
-    errno = ENOSYS;
-    return NULL;
-}
-
-int closedir(DIR *directory) {
-    (void)directory;
-    return wdos_enosys();
-}
-
 ssize_t readlink(const char *path, char *buffer, size_t size) {
     (void)path;
     (void)buffer;
@@ -182,21 +137,6 @@ int nanosleep(const struct timespec *request, struct timespec *remaining) {
         remaining->tv_sec = 0;
         remaining->tv_nsec = 0;
     }
-    return 0;
-}
-
-int clock_gettime(clockid_t clock_id, struct timespec *tp) {
-    (void)clock_id;
-    if (tp == NULL) {
-        errno = EINVAL;
-        return -1;
-    }
-    struct timeval now;
-    if (gettimeofday(&now, NULL) != 0) {
-        return -1;
-    }
-    tp->tv_sec = now.tv_sec;
-    tp->tv_nsec = (long)now.tv_usec * 1000L;
     return 0;
 }
 

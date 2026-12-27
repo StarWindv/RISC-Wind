@@ -165,6 +165,34 @@ static inline void ext2_put_le64(uint8_t *destination, uint64_t value) {
     }
 }
 
+static inline uint32_t ext2_device_now(const Ext2Device *device) {
+    if (device == NULL || device->get_time == NULL) {
+        return 0;
+    }
+    uint64_t value = device->get_time(device->context);
+    return value > 0xFFFFFFFFULL ? 0xFFFFFFFFU : (uint32_t)value;
+}
+
+static inline uint32_t ext2_now(const Ext2Volume *volume) {
+    return volume == NULL ? 0U : ext2_device_now(&volume->device);
+}
+
+static inline void ext2_inode_set_times_value(
+    uint8_t *inode_data,
+    uint32_t atime,
+    uint32_t mtime,
+    uint32_t ctime
+) {
+    ext2_put_le32(inode_data + EXT2_INODE_ATIME, atime);
+    ext2_put_le32(inode_data + EXT2_INODE_MTIME, mtime);
+    ext2_put_le32(inode_data + EXT2_INODE_CTIME, ctime);
+}
+
+static inline void ext2_inode_touch_times(uint8_t *inode_data, uint32_t now) {
+    ext2_put_le32(inode_data + EXT2_INODE_CTIME, now);
+    ext2_put_le32(inode_data + EXT2_INODE_MTIME, now);
+}
+
 static inline uint32_t ext2_inode_pointer(const uint8_t *inode_data, uint32_t index) {
     if (index >= EXT2_INODE_POINTERS) {
         return 0;

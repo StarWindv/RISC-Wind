@@ -35,6 +35,9 @@
 #define WDOS_SYSCALL_SENDTO 21
 #define WDOS_SYSCALL_RECVFROM 22
 #define WDOS_SYSCALL_RESOLVE 23
+#define WDOS_SYSCALL_MKDIR 24
+#define WDOS_SYSCALL_RMDIR 25
+#define WDOS_SYSCALL_UTIME 26
 
 #define WDOS_SOCKET_FD_BASE 1000
 #define WDOS_SOCK_STREAM 1
@@ -58,6 +61,9 @@ typedef struct WdosFileStat {
     uint32_t file_type;
     uint64_t size;
     uint64_t blocks_bytes;
+    uint64_t atime;
+    uint64_t mtime;
+    uint64_t ctime;
 } WdosFileStat;
 
 // Directory entry returned by WDOS_SYSCALL_READDIR (index 0-based, excluding
@@ -70,7 +76,14 @@ typedef struct WdosDirEntry {
     uint32_t file_type;
     uint64_t size;
     uint64_t blocks_bytes;
+    uint64_t atime;
+    uint64_t mtime;
+    uint64_t ctime;
 } WdosDirEntry;
+
+// WDOS_SYSCALL_MKDIR: arg0 = path; mode is ignored (wdos has no permissions).
+// WDOS_SYSCALL_RMDIR: arg0 = path.
+// WDOS_SYSCALL_UTIME: arg0 = path, arg1 = atime seconds, arg2 = mtime seconds.
 
 // Terminal ioctl requests (WDOS_SYSCALL_IOCTL: arg0 = fd, arg1 = request,
 // arg2 = request-specific scalar or packed mode value).

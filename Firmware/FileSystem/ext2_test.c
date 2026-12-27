@@ -23,6 +23,8 @@ typedef struct MemDevice {
     uint8_t **pages;
     bool fail_reads;
     bool fail_writes;
+    bool use_time;
+    uint64_t now;
 } MemDevice;
 
 static uint8_t *mem_page(MemDevice *device, uint64_t block) {
@@ -79,11 +81,17 @@ static void mem_device_destroy(MemDevice *device) {
     device->pages = NULL;
 }
 
+static uint64_t mem_time(void *context) {
+    MemDevice *device = (MemDevice *)context;
+    return device->now;
+}
+
 static Ext2Device mem_ext2_device(MemDevice *device) {
     Ext2Device result;
     result.context = device;
     result.read_block = mem_read;
     result.write_block = mem_write;
+    result.get_time = device->use_time ? mem_time : NULL;
     return result;
 }
 
@@ -805,12 +813,185 @@ static void test_resize_volume(void) {
     mem_device_destroy(&device);
 }
 
+static void test_timestamps(void) {
+    printf("== inode and superblock timestamps ==\n");
+    MemDevice device;
+    test_check(mem_device_init(&device, 300), "allocate timestamp device");
+    device.use_time = true;
+    device.now = 1000;
+    Ext2Device raw = mem_ext2_device(&device);
+    Ext2FormatOptions options;
+    memset(&options, 0, sizeof(options));
+    options.block_count = 256;
+    options.blocks_per_group = 128;
+    test_check(ext2_format(&raw, &options) == EXT2_OK, "format timestamp volume");
+
+    uint8_t *block0 = mem_page(&device, 0);
+    test_check(
+        block0 != NULL
+            && ext2_le32(block0 + EXT2_SUPER_OFFSET + EXT2_SUPER_MTIME) == 1000
+            && ext2_le32(block0 + EXT2_SUPER_OFFSET + EXT2_SUPER_WTIME) == 1000
+            && ext2_le32(block0 + EXT2_SUPER_OFFSET + EXT2_SUPER_LASTCHECK) == 1000,
+        "format writes superblock timestamps"
+    );
+
+    Ext2Volume *volume = volume_new();
+    test_check(volume != NULL, "allocate timestamp volume");
+    test_check(ext2_mount(volume, &raw, 0) == EXT2_OK, "mount timestamp volume");
+    Ext2Stat stat;
+    test_check(
+        ext2_get_stat(volume, EXT2_ROOT_INODE, &stat) == EXT2_OK
+            && stat.atime == 1000 && stat.mtime == 1000 && stat.ctime == 1000,
+        "root inode formatted timestamp"
+    );
+
+    device.now = 2000;
+    Ext2File file;
+    test_check(ext2_create_file(volume, EXT2_ROOT_INODE, "time.txt", &file) == EXT2_OK, "create timestamp file");
+    uint32_t inode = 0;
+    test_check(ext2_resolve(volume, EXT2_ROOT_INODE, "/time.txt", &inode) == EXT2_OK, "resolve timestamp file");
+    test_check(
+        ext2_get_stat(volume, inode, &stat) == EXT2_OK
+            && stat.atime == 2000 && stat.mtime == 2000 && stat.ctime == 2000,
+        "create initializes inode timestamps"
+    );
+    test_check(
+        ext2_get_stat(volume, EXT2_ROOT_INODE, &stat) == EXT2_OK
+            && stat.mtime == 2000 && stat.ctime == 2000,
+        "create updates parent directory timestamps"
+    );
+
+    device.now = 3000;
+    uint64_t written = 0;
+    test_check(
+        ext2_file_write(&file, 0, "abc", 3, &written) == EXT2_OK && written == 3,
+        "write timestamp file"
+    );
+    test_check(ext2_close(&file) == EXT2_OK, "close timestamp file after write");
+    test_check(
+        ext2_get_stat(volume, inode, &stat) == EXT2_OK
+            && stat.atime == 2000 && stat.mtime == 3000 && stat.ctime == 3000,
+        "write updates mtime and ctime"
+    );
+
+    device.now = 4000;
+    char buffer[8];
+    uint64_t read_bytes = 0;
+    test_check(
+        ext2_open(volume, inode, &file) == EXT2_OK
+            && ext2_file_read(&file, 0, buffer, 3, &read_bytes) == EXT2_OK
+            && read_bytes == 3
+            && ext2_close(&file) == EXT2_OK,
+        "read timestamp file"
+    );
+    test_check(
+        ext2_get_stat(volume, inode, &stat) == EXT2_OK
+            && stat.atime == 4000 && stat.mtime == 3000 && stat.ctime == 3000,
+        "read updates atime on close"
+    );
+
+    device.now = 5000;
+    test_check(ext2_set_times(volume, inode, 5100, 5200) == EXT2_OK, "set explicit times");
+    test_check(
+        ext2_get_stat(volume, inode, &stat) == EXT2_OK
+            && stat.atime == 5100 && stat.mtime == 5200 && stat.ctime == 5000,
+        "explicit times and ctime updated"
+    );
+    test_check(
+        ext2_set_times(volume, inode, 0x100000000ULL, 0) == EXT2_ERR_RANGE,
+        "reject timestamp outside ext2 range"
+    );
+
+    device.now = 6000;
+    uint32_t directory_inode = 0;
+    test_check(
+        ext2_mkdir(volume, EXT2_ROOT_INODE, "time-dir", &directory_inode) == EXT2_OK,
+        "create timestamp directory"
+    );
+    test_check(
+        ext2_get_stat(volume, directory_inode, &stat) == EXT2_OK
+            && stat.atime == 6000 && stat.mtime == 6000 && stat.ctime == 6000,
+        "mkdir initializes directory timestamps"
+    );
+    test_check(
+        ext2_get_stat(volume, EXT2_ROOT_INODE, &stat) == EXT2_OK
+            && stat.mtime == 6000 && stat.ctime == 6000,
+        "mkdir updates parent directory times"
+    );
+
+    device.now = 7000;
+    test_check(
+        ext2_rename(volume, EXT2_ROOT_INODE, "time.txt", directory_inode, "moved.txt") == EXT2_OK,
+        "rename timestamp file"
+    );
+    test_check(
+        ext2_resolve(volume, EXT2_ROOT_INODE, "/time-dir/moved.txt", &inode) == EXT2_OK
+            && ext2_get_stat(volume, inode, &stat) == EXT2_OK
+            && stat.atime == 5100 && stat.mtime == 5200 && stat.ctime == 7000,
+        "rename updates source ctime and preserves times"
+    );
+    test_check(
+        ext2_get_stat(volume, directory_inode, &stat) == EXT2_OK
+            && stat.mtime == 7000 && stat.ctime == 7000,
+        "rename updates destination directory times"
+    );
+    test_check(
+        ext2_get_stat(volume, EXT2_ROOT_INODE, &stat) == EXT2_OK
+            && stat.mtime == 7000 && stat.ctime == 7000,
+        "rename updates source directory times"
+    );
+
+    device.now = 8000;
+    test_check(
+        ext2_delete_file(volume, directory_inode, "moved.txt") == EXT2_OK,
+        "delete timestamp file"
+    );
+    test_check(
+        ext2_get_stat(volume, directory_inode, &stat) == EXT2_OK
+            && stat.mtime == 8000 && stat.ctime == 8000,
+        "delete updates directory times"
+    );
+    device.now = 9000;
+    test_check(ext2_rmdir(volume, EXT2_ROOT_INODE, "time-dir") == EXT2_OK, "remove timestamp directory");
+    test_check(
+        ext2_get_stat(volume, EXT2_ROOT_INODE, &stat) == EXT2_OK
+            && stat.mtime == 9000 && stat.ctime == 9000,
+        "rmdir updates parent directory times"
+    );
+
+    device.now = 10000;
+    test_check(ext2_unmount(volume) == EXT2_OK, "unmount timestamp volume");
+    block0 = mem_page(&device, 0);
+    test_check(
+        block0 != NULL
+            && ext2_le32(block0 + EXT2_SUPER_OFFSET + EXT2_SUPER_MTIME) == 1000
+            && ext2_le32(block0 + EXT2_SUPER_OFFSET + EXT2_SUPER_WTIME) == 10000,
+        "mount and unmount update superblock times"
+    );
+
+    device.now = 11000;
+    test_check(ext2_mount(volume, &raw, 0) == EXT2_OK, "remount timestamp volume");
+    device.now = 12000;
+    test_check(ext2_sync(volume) == EXT2_OK, "sync timestamp volume");
+    block0 = mem_page(&device, 0);
+    test_check(
+        block0 != NULL
+            && ext2_le32(block0 + EXT2_SUPER_OFFSET + EXT2_SUPER_MTIME) == 11000
+            && ext2_le32(block0 + EXT2_SUPER_OFFSET + EXT2_SUPER_WTIME) == 12000,
+        "remount and sync update superblock times"
+    );
+    test_check(ext2_unmount(volume) == EXT2_OK, "unmount synced timestamp volume");
+    free(volume);
+    mem_device_destroy(&device);
+}
+
 int main(void) {
     test_basic_volume();
     test_large_volume();
     test_huge_volume_page_size();
     test_corruption_repair();
     test_resize_volume();
+    test_timestamps();
     if (failures != 0) {
         fprintf(stderr, "%d ext2 test(s) failed (%d checks)\n", failures, checks_run);
         return 1;

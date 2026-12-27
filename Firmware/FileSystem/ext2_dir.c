@@ -47,6 +47,14 @@ static int ext2_dir_read_inode(Ext2Volume *volume, uint32_t directory_inode, uin
     return EXT2_OK;
 }
 
+static int ext2_dir_touch(Ext2Volume *volume, uint32_t directory_inode, uint8_t *inode_data) {
+    if (volume->device.get_time == NULL) {
+        return EXT2_OK;
+    }
+    ext2_inode_touch_times(inode_data, ext2_now(volume));
+    return ext2_inode_write(volume, directory_inode, inode_data);
+}
+
 // Parses the next valid directory entry at *offset inside a block.
 // Returns 1 when an entry was parsed, 0 at end of block, negative on corruption.
 // An entry with inode 0 is returned as inode 0 so callers can skip or reuse it.
@@ -306,7 +314,7 @@ int ext2_dir_add_entry(
                     block[offset + EXT2_DE_NAME + index] = (uint8_t)name[index];
                 }
                 ext2_cache_mark_dirty(volume, physical);
-                return EXT2_OK;
+                return ext2_dir_touch(volume, directory_inode, inode_data);
             }
             if (entry_inode != 0 && rec_len >= used + needed) {
                 uint32_t remaining = rec_len - used;
@@ -320,7 +328,7 @@ int ext2_dir_add_entry(
                 }
                 ext2_put_le16(block + offset + EXT2_DE_REC_LEN, (uint16_t)used);
                 ext2_cache_mark_dirty(volume, physical);
-                return EXT2_OK;
+                return ext2_dir_touch(volume, directory_inode, inode_data);
             }
             offset += rec_len;
         }
@@ -350,6 +358,9 @@ int ext2_dir_add_entry(
     ext2_cache_mark_dirty(volume, physical);
 
     ext2_inode_set_size_value(inode_data, mode, size + volume->block_size);
+    if (volume->device.get_time != NULL) {
+        ext2_inode_touch_times(inode_data, ext2_now(volume));
+    }
     return ext2_inode_write(volume, directory_inode, inode_data);
 }
 
@@ -418,7 +429,7 @@ int ext2_dir_remove_entry(Ext2Volume *volume, uint32_t directory_inode, const ch
                         ext2_put_le32(block + offset + EXT2_DE_INODE, 0);
                     }
                     ext2_cache_mark_dirty(volume, physical);
-                    return EXT2_OK;
+                    return ext2_dir_touch(volume, directory_inode, inode_data);
                 }
             }
             previous_offset = offset;
@@ -539,7 +550,7 @@ int ext2_dir_update_parent(Ext2Volume *volume, uint32_t directory_inode, uint32_
                 uint32_t entry_offset = offset - rec_len;
                 ext2_put_le32(block + entry_offset + EXT2_DE_INODE, new_parent);
                 ext2_cache_mark_dirty(volume, physical);
-                return EXT2_OK;
+                return ext2_dir_touch(volume, directory_inode, inode_data);
             }
         }
     }

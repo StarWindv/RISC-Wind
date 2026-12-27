@@ -81,6 +81,9 @@ int ext2_update_super_counts(Ext2Volume *volume) {
     uint8_t *super = block + EXT2_SUPER_OFFSET;
     ext2_put_le32(super + EXT2_SUPER_FREE_BLOCKS_COUNT, volume->free_blocks_count);
     ext2_put_le32(super + EXT2_SUPER_FREE_INODES_COUNT, volume->free_inodes_count);
+    if (volume->device.get_time != NULL) {
+        ext2_put_le32(super + EXT2_SUPER_WTIME, ext2_now(volume));
+    }
     ext2_cache_mark_dirty(volume, 0);
     return EXT2_OK;
 }
@@ -176,6 +179,13 @@ int ext2_mount(Ext2Volume *volume, const Ext2Device *device, uint64_t first_bloc
     volume->cache[0].valid = 1;
     volume->cache[0].dirty = 0;
     volume->cache_clock = 1;
+    if (volume->device.get_time != NULL) {
+        ext2_put_le32(
+            volume->cache_data[0] + EXT2_SUPER_OFFSET + EXT2_SUPER_MTIME,
+            ext2_now(volume)
+        );
+        volume->cache[0].dirty = 1;
+    }
     return EXT2_OK;
 }
 

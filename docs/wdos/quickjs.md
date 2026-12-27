@@ -18,5 +18,5 @@ wdos:/> run /qjs.img /qjs_test.js
 
 - wdos 单任务环境没有进程/线程/动态库: `quickjs-libc` 的 `os.exec`/`os.fork`/`os.waitpid`、`Worker`、`dlopen`
   不可用 (兼容层返回错误), `Atomics.*` 在编译期禁用;
-- `os` 模块的文件读写依赖 wdos fd/stdio syscall, 目录相关操作返回 `ENOSYS`;
+- `os` 模块的文件与目录操作通过 wdos picolibc POSIX 层转发到 wdos syscall (`chdir` 仍返回 `ENOSYS`);
 - QuickJS 镜像约 10.8 MiB, 首次运行需要从 ext2 卷读取全部代码段, 比普通小镜像慢一些.

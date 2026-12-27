@@ -129,6 +129,23 @@ if(EXISTS "${WORKDIR}/tree.img")
     require_text("${SESSION_TREE_OUTPUT}" "used in 8 directories, 4 files" "session tree du")
 endif()
 
+if(EXISTS "${WORKDIR}/minizip.img")
+    run_wdos_session("${SOURCEDIR}/Examples/wdos/tests/session_minizip.txt" 1200000000 SESSION_MINIZIP_OUTPUT)
+
+    require_text("${SESSION_MINIZIP_OUTPUT}" "minizip-ng" "session minizip banner")
+    require_text("${SESSION_MINIZIP_OUTPUT}" "Adding a.txt" "session minizip add file")
+    require_text("${SESSION_MINIZIP_OUTPUT}" "stored" "session minizip store method")
+    require_text("${SESSION_MINIZIP_OUTPUT}" "Extracting /minizip_out/a.txt" "session minizip extract file")
+    require_text("${SESSION_MINIZIP_OUTPUT}" "hello-zip" "session minizip extracted content")
+    require_text("${SESSION_MINIZIP_OUTPUT}" "nested-zip" "session minizip nested content")
+    require_text("${SESSION_MINIZIP_OUTPUT}" "mtime:" "session minizip stat timestamps")
+    require_text("${SESSION_MINIZIP_OUTPUT}" "Feature not supported" "session minizip encryption disabled")
+    string(FIND "${SESSION_MINIZIP_OUTPUT}" "Encryption password" MINIZIP_PASSWORD_POSITION)
+    if(NOT MINIZIP_PASSWORD_POSITION EQUAL -1)
+        message(FATAL_ERROR "session minizip help still advertises encryption:\n${SESSION_MINIZIP_OUTPUT}")
+    endif()
+endif()
+
 run_wdos_session("${SOURCEDIR}/Examples/wdos/tests/session2.txt" 800000000 SESSION2_OUTPUT)
 
 require_text("${SESSION2_OUTPUT}" "[WDOS] mounted ext2 volume 'wdos'" "session2 mounted")

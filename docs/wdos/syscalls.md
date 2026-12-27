@@ -36,11 +36,18 @@
 |     21 | `sendto`    | UDP 发送 (`arg0`=fd, `arg1`=buffer, `arg2`=length, `arg3`=ip, `arg4`=port)           |
 |     22 | `recvfrom`  | UDP 接收 (`arg0`=fd, `arg1`=buffer, `arg2`=length, `arg3`=ip 指针, `arg4`=port 指针) |
 |     23 | `resolve`   | DNS 解析 (`arg0`=域名字符串, `arg1`=uint64 ip 输出指针)                              |
+|     24 | `mkdir`     | 创建单级目录 (`arg0`=path; 忽略 mode, wdos 无权限检查)                               |
+|     25 | `rmdir`     | 删除空目录 (`arg0`=path)                                                             |
+|     26 | `utime`     | 设置 atime/mtime (`arg0`=path, `arg1`=atime 秒, `arg2`=mtime 秒)                     |
+
+`WdosFileStat` 与 `WdosDirEntry` 末尾包含 `atime`/`mtime`/`ctime` (Unix 秒); `stat` 和 `readdir` 会填充这些字段.
+目录创建/删除、文件创建/写入/截断/删除、重命名等操作会自动更新相应 inode 与父目录时间.
 
 ## 时间
 
 `time` syscall 返回基于 RTC `DR` 与时钟秒内相位计算的 UTC 时间 (`WdosTime`).
-picolibc 的 `gettimeofday`/`time` 已接入该实现; RTC 硬件见 [RTC 设备](../devices/rtc.md).
+ext2 的 inode/超级块时间戳也由该 RTC 时钟驱动; picolibc 的 `gettimeofday`/`clock_gettime`/`time`/`stat`/`utime`
+已接入该实现; RTC 硬件见 [RTC 设备](../devices/rtc.md).
 
 ## 网络
 

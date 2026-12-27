@@ -28,7 +28,7 @@
 | `format [-y] [label]`           | 将当前卷重新格式化为 ext2 (`-y` 跳过确认)          |
 | `fsck [-r]`, `check`            | 检查文件系统一致性 (`-r` 原地修复)                 |
 | `df`                            | 显示卷块/inode 与内存信息                          |
-| `stat <path>`                   | 显示文件 inode、类型、权限、大小、链接数、占用字节 |
+| `stat <path>`                   | 显示文件 inode、类型、权限、大小、链接数、占用字节与 atime/mtime/ctime |
 | `history`                       | 显示命令历史                                       |
 | `cls`, `clear`                  | 清屏                                               |
 | `sync`                          | 写回文件系统缓存                                   |

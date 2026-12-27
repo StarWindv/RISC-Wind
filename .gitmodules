@@ -16,3 +16,6 @@
 [submodule ".repos/quickjs"]
 	path = .repos/quickjs
 	url = https://github.com/bellard/quickjs
+[submodule ".repos/minizip-ng"]
+	path = .repos/minizip-ng
+	url = https://github.com/zlib-ng/minizip-ng

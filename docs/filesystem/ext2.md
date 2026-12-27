@@ -11,8 +11,10 @@
 - **块大小固定 4096 字节**, 与 SSD 块设备 1:1 对齐; 磁盘布局见 [SSD 设备](../devices/ssd.md).
 - **无堆分配**: 所有状态在调用者提供的 `Ext2Volume` 结构内 (内含 16 块、64 KiB 块缓存);
   卷句柄较大, 应放在静态存储区或由调用者自行分配, 不要放在小栈上.
-- **块设备接口**: `Ext2Device` 只包含 `context` 与 `read_block`/`write_block` 两个回调 (返回 0 成功);
-  卷的 `first_block` 参数用于把卷内块号换算为设备块号.
+- **块设备接口**: `Ext2Device` 包含 `context`、`read_block`/`write_block` (返回 0 成功) 与可选的
+  `get_time` (返回 Unix 秒) 回调; 卷的 `first_block` 参数用于把卷内块号换算为设备块号.
+- **时间戳**: 挂载/卸载/同步更新超级块 `s_mtime`/`s_wtime`/`s_lastcheck`, 创建/写入/截断/读取/重命名/删除
+  按 ext2 规则维护 inode 的 `atime`/`mtime`/`ctime`; 未提供 `get_time` 时保持原有字段不变 (新建对象为 0).
 - **完整块映射**: 标准 15 个块指针 (12 直接 + 单级 + 双级 + 三级间接块) 全部实现, 支持稀疏文件
   (未分配区域读作零) 与 64 位文件大小 (`i_size_high`, LARGE_FILE 特性).
 - **格式化与检查**: `ext2_format` 生成 ext2 revision 1 卷 (支持多块组与稀疏超级块备份);
@@ -44,7 +46,8 @@
 | `ext2_format`                                 | 格式化新卷 (可指定 `first_block`、块数、每组块数/inode 数、卷标、UUID 种子) |
 | `ext2_resize`                                 | 原地扩大已有卷 (保留文件与布局, 新增块组并更新位图/描述符/备份)             |
 | `ext2_resolve`                                | 解析路径 (绝对路径从根开始, 相对路径从给定 inode 开始)                      |
-| `ext2_get_stat`                               | 读取 inode 类型、权限位、链接数、大小、占用字节                             |
+| `ext2_get_stat`                               | 读取 inode 类型、权限位、链接数、大小、占用字节与 atime/mtime/ctime          |
+| `ext2_set_times`                              | 设置 inode 的 atime/mtime (32 位秒), ctime 取当前时间回调                    |
 | `ext2_open` / `ext2_close` / `ext2_sync_file` | 打开/关闭/写回 inode 句柄                                                   |
 | `ext2_file_size` / `ext2_file_mode`           | 查询已打开文件的大小/模式                                                   |
 | `ext2_file_read` / `ext2_file_write`          | 64 位偏移流式读写, 只触碰目标范围内的块                                     |
@@ -82,7 +85,7 @@
 | `ext2_format.c`   | ext2 revision 1 卷格式化                                             |
 | `ext2_resize.c`   | ext2 卷原地扩容 (保留数据与布局, 新增块组)                           |
 | `ext2_check.c`    | 一致性检查与修复                                                     |
-| `ext2_test.c`     | 宿主单元测试 (多块组、大文件、稀疏、目录增长、4 GiB+ 文件、损坏修复) |
+| `ext2_test.c`     | 宿主单元测试 (多块组、大文件、稀疏、目录增长、4 GiB+ 文件、损坏修复、时间戳) |
 
 ## 构建与测试
 

@@ -1,0 +1,16 @@
+run /minizip.img
+mkdir -p /minizip_test/sub
+echo hello-zip > /minizip_test/a.txt
+echo nested-zip > /minizip_test/sub/b.txt
+run /minizip.img /minizip_test.zip /minizip_test
+run /minizip.img -l /minizip_test.zip
+mkdir /minizip_out
+run /minizip.img -x -o -d /minizip_out /minizip_test.zip
+cat /minizip_out/a.txt
+cat /minizip_out/sub/b.txt
+stat /minizip_out/a.txt
+run /minizip.img -p secret /minizip_encrypted.zip /minizip_test/a.txt
+rm -r /minizip_test
+rm -r /minizip_out
+rm /minizip_test.zip
+exit
