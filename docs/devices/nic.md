@@ -98,17 +98,19 @@
 - MMIO 基址从启动信息块 `0x18` 读取 (网卡窗口 `+0x6000`), `wind_net_asm.asm` 提供 `TRAP WAIT` 等待封装.
 - RX / TX 描述符环各 32 项, 环基址在初始化时动态按 16 字节对齐 (链接器默认只保证 8 字节对齐).
 - RX / TX 缓冲区各 32 × 1536 字节池; RX 缓冲区容量足以容纳单个最大以太网帧, 驱动仍检查 EOP/ERR 标志.
-- 驱动使能 `TX_ENABLE | RX_ENABLE | BROADCAST`, 中断屏蔽为 RX/RXO/LSC/EERR, 并使能 INTC NIC 线 (line 5);
+- 驱动使能 `TX_ENABLE | RX_ENABLE | BROADCAST`, 中断屏蔽为 RX/RXO/LSC/EERR; INTC NIC 线 (line 5)
+  仅在 `wind_net_poll_once()` 等待网络事件期间临时使能并在返回时恢复, 初始化时保持关闭并清理 pending,
+  避免空闲期间到达的帧让键盘等无关的 `TRAP WAIT` 立即返回而忙等;
   TX 不发 TXDW 中断, 发送后轮询 `TX_HEAD` 与描述符 DD/ERR 完成.
 
-| 函数                                                                      | 说明                                                          |
-|---------------------------------------------------------------------------|---------------------------------------------------------------|
-| `wind_nic_init(flags)`                                                    | 复位并配置环/缓冲区池、使能收发与 INTC 线, 可重复调用 (幂等)  |
-| `wind_nic_send(frame, length)`                                            | 复制帧到 TX 缓冲区池, 提交描述符并等待完成; 返回 0 或负错误码 |
-| `wind_nic_receive(buffer, capacity, *out_length)`                         | 非阻塞取出一个已收帧并回收/重发 RX 描述符; 返回 1/0/-1        |
-| `wind_nic_wait_interrupt()`                                               | 执行 `TRAP WAIT` (IE=0 时仅挂起至 INTC 有使能 pending 线)     |
-| `wind_nic_irq_ack()`                                                      | 清 NIC 中断原因与 INTC NIC pending                            |
-| `wind_nic_link_up()` / `wind_nic_mac_address()` / `wind_nic_rx_pending()` | 状态查询                                                      |
+| 函数                                                                      | 说明                                                                 |
+|---------------------------------------------------------------------------|----------------------------------------------------------------------|
+| `wind_nic_init(flags)`                                                    | 复位并配置环/缓冲区池、使能收发并关闭 INTC NIC 线, 可重复调用 (幂等) |
+| `wind_nic_send(frame, length)`                                            | 复制帧到 TX 缓冲区池, 提交描述符并等待完成; 返回 0 或负错误码        |
+| `wind_nic_receive(buffer, capacity, *out_length)`                         | 非阻塞取出一个已收帧并回收/重发 RX 描述符; 返回 1/0/-1               |
+| `wind_nic_wait_interrupt()`                                               | 执行 `TRAP WAIT` (IE=0 时仅挂起至 INTC 有使能 pending 线)            |
+| `wind_nic_irq_ack()`                                                      | 清 NIC 中断原因与 INTC NIC pending                                   |
+| `wind_nic_link_up()` / `wind_nic_mac_address()` / `wind_nic_rx_pending()` | 状态查询                                                             |
 
 协议栈通过 `wind_net_poll_once()` 结合 NIC 中断与时钟 one-shot 定时器实现阻塞等待与超时, 不使用前台忙等.
 协议栈与 socket API 见 [Guest 协议栈](../networking/guest-stack.md).

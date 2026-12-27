@@ -25,16 +25,32 @@ NAT 后端在模拟器进程内建立后台线程, 使用宿主 socket 实现:
 
 相关配置默认值:
 
-| 字段                              | 默认值                                |
-|-----------------------------------|---------------------------------------|
-| `nic_mac`                         | `02:00:00:00:00:01` (须为单播)        |
-| `nat_guest_ip`                    | `192.168.76.2`                        |
-| `nat_gateway_ip`                  | `192.168.76.1`                        |
-| `nat_netmask`                     | `255.255.255.0`                       |
-| `nat_dns_ip` / `nat_dns_port`     | 0 -> 自动取宿主 DNS / 53              |
-| `vnet_bind_ip` / `vnet_bind_port` | `127.0.0.1` / 0 (udp-vnet 须显式非 0) |
+| 字段                              | 默认值                                                     |
+|-----------------------------------|------------------------------------------------------------|
+| `nic_mac`                         | `02:00:00:00:00:01` (须为单播)                             |
+| `nat_guest_ip`                    | `192.168.76.2`                                             |
+| `nat_gateway_ip`                  | `192.168.76.1`                                             |
+| `nat_netmask`                     | `255.255.255.0`                                            |
+| `nat_dns_ip` / `nat_dns_port`     | NAT DNS 代理的上游 DNS 地址/端口; 0 -> 自动取宿主 DNS / 53 |
+| `vnet_bind_ip` / `vnet_bind_port` | `127.0.0.1` / 0 (udp-vnet 须显式非 0)                      |
 
 选中 NAT 后端且端口映射为空时只占用回环唤醒 socket 与临时出站 socket.
+
+### DNS 代理与参数语义
+
+- guest 始终把 DNS 查询发给 DHCP 下发的网关地址 `nat_gateway_ip:53`; NAT 代理再把查询转发到
+  `nat_dns_ip:nat_dns_port` (上游解析器). 正常联网时不要设置 `--nat-dns-ip`/`--nat-dns-port`, 留空即可自动使用宿主 DNS.
+- `--port-map udp:9898:53` 是**宿主到 guest 的入站映射** (宿主端口 9898 -> guest 端口 53),
+  用于 guest 自己运行 DNS 服务; 它与 guest 出站 DNS 解析无关, 也不是“把 guest 的 DNS 请求映射到宿主”.
+- 如果 `nat_dns_ip` 是回环地址 (如 `127.0.0.1`) 且 `nat_dns_port` 与某个 UDP 端口映射的宿主端口相同,
+  上游查询会打到 NAT 自己监听的 UDP socket 并绕回 guest. 模拟器会检测这种遮蔽并回退到宿主 DNS, 同时打印:
+  ```text
+  [NIC] NAT DNS upstream 127.0.0.1:9898 is shadowed by a UDP port map on host port 9898; using host DNS 198.18.0.2:53 instead
+  ```
+- Lua/WDOS 出现 `temporary failure in name resolution` 时先检查:
+  1. `config.bin` 的 `nic_backend` 是否为 `3` (构建 `build.py` 时传入 `--nic-backend nat`; 默认构建是 `none`);
+  2. 是否误配了 `--nat-dns-ip`/`--nat-dns-port`; 删除这两个参数改用宿主 DNS, 或指向真实可达的上游解析器;
+  3. 宿主是否能解析该域名, 以及 UDP 端口映射是否与上游 DNS 端口冲突.
 
 ## 端口映射
 
@@ -53,13 +69,16 @@ proto:host_port:guest_port[:guest_ip]
 
 ```powershell
 python Scripts/make_runable_img.py --nic-backend nat `
-  --dns-ip 127.0.0.1 --dns-port 5353 `
   --port-map tcp:8080:80 --port-map udp:2053:53 `
   app.img bootloader.img .temp/run
 
 python Examples/wdos/build.py --out .temp/wdos_net --nic-backend nat `
   --port-map tcp:8080:80
 ```
+
+`--dns-ip`/`--dns-port` (生成工具的 `--nat-dns-ip`/`--nat-dns-port`) 只用于指定自定义上游 DNS;
+默认留空时自动使用宿主 DNS. 若自定义上游运行在宿主另一些端口 (例如本地 `127.0.0.1:5353` 的 DNS 服务),
+需确保该端口没有被 UDP 端口映射占用.
 
 端口绑定失败时模拟器启动失败并打印具体原因, 不自动改用其它端口:
 

@@ -22,9 +22,22 @@ def _add_network_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--nat-guest-ip", default=None)
     parser.add_argument("--nat-gateway-ip", default=None)
     parser.add_argument("--nat-netmask", default=None)
-    parser.add_argument("--nat-dns-ip", default=None)
-    parser.add_argument("--nat-dns-port", default=None)
-    parser.add_argument("--port-map", action="append", default=[])
+    parser.add_argument(
+        "--nat-dns-ip",
+        default=None,
+        help="NAT DNS proxy upstream IPv4; omit/0 to use host DNS",
+    )
+    parser.add_argument(
+        "--nat-dns-port",
+        default=None,
+        help="NAT DNS proxy upstream port; omit/0 for 53",
+    )
+    parser.add_argument(
+        "--port-map",
+        action="append",
+        default=[],
+        help="inbound host->guest mapping proto:host_port:guest_port[:guest_ip]",
+    )
 
 
 def _collect_network_options(arguments: argparse.Namespace) -> list[str]:

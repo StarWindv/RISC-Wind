@@ -38,7 +38,9 @@ build/emulator.exe .temp/wdos/run/config.bin --disk .temp/wdos/run/ssd.img
 - `--config FILE`: 叠加自定义 JSON 配置, 可覆盖 `layout` (镜像内目录/后缀) 与 `enabled_submodules`/`disabled_submodules` 等,
   详见 [构建清单与布局配置](build-config.md);
 - NIC 参数: `--nic-backend none|loopback|udp-vnet|nat`、`--nic-mac`、
-  `--nat-guest-ip`/`--nat-gateway-ip`/`--nat-netmask`/`--nat-dns-ip`/`--nat-dns-port`、可重复的 `--port-map`;
+  `--nat-guest-ip`/`--nat-gateway-ip`/`--nat-netmask`/`--nat-dns-ip`/`--nat-dns-port`、可重复的 `--port-map`
+  (入站 `proto:host_port:guest_port[:guest_ip]`). `--nat-dns-ip`/`--nat-dns-port` 是 NAT DNS 代理的**上游**解析器,
+  默认留空自动使用宿主 DNS; 不要与 `udp` 端口映射的宿主端口冲突, 详见 [NAT 后端](../networking/nat-backend.md);
 - `--run`: 构建完成后直接启动模拟器.
 
 ## 在 wdos 内编译程序 (M2-Planet)

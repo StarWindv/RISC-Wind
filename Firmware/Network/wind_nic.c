@@ -96,7 +96,7 @@ int wind_nic_init(uint32_t flags) {
     *wind_nic_register(WIND_NIC_REG_CTRL) =
         WIND_NIC_CTRL_TX_ENABLE | WIND_NIC_CTRL_RX_ENABLE | WIND_NIC_CTRL_BROADCAST;
     uint64_t enable = *wind_mmio_register(0x3000ULL + 0x08ULL);
-    enable |= 1ULL << 5;
+    enable &= ~(1ULL << 5);
     *wind_mmio_register(0x3000ULL + 0x08ULL) = enable;
     *wind_mmio_register(0x3000ULL + 0x10ULL) = 1ULL << 5;
     wind_nic_flags = flags;

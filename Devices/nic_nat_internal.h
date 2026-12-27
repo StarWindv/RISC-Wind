@@ -207,7 +207,8 @@ struct NatContext {
 typedef struct NatContext NatContext_t;
 
 bool nat_validate_config(const NicNatConfig_t *config);
-void nat_resolve_upstream_dns(NatContext_t *context);
+bool nat_dns_upstream_shadowed(const NicNatConfig_t *config);
+bool nat_resolve_upstream_dns(NatContext_t *context);
 struct sockaddr_in nat_sockaddr(uint32_t ip_host_order, uint16_t port);
 uint32_t nat_sockaddr_ip(const struct sockaddr_in *address);
 uint16_t nat_sockaddr_port(const struct sockaddr_in *address);

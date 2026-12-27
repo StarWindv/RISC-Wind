@@ -80,6 +80,58 @@ static void test_nat_validation_and_conflicts(void) {
     }
 }
 
+static void test_nat_dns_upstream_shadowing(void) {
+    NicNatConfig_t config = make_nat_config(NAT_LOOPBACK_IP, 9898);
+    config.port_mapping_count = 1;
+    config.port_mappings[0].protocol = 2;
+    config.port_mappings[0].host_port = 9898;
+    config.port_mappings[0].guest_port = 53;
+    config.port_mappings[0].guest_ip = NAT_GUEST_IP;
+    nic_nat_test_check(
+        nat_dns_upstream_shadowed(&config),
+        "NAT detects loopback DNS upstream shadowed by a UDP port map"
+    );
+    NicNatConfig_t other = config;
+    other.port_mappings[0].protocol = 1;
+    nic_nat_test_check(
+        !nat_dns_upstream_shadowed(&other),
+        "NAT does not treat a TCP port map as DNS shadowing"
+    );
+    other = config;
+    other.port_mappings[0].host_port = 9899;
+    nic_nat_test_check(
+        !nat_dns_upstream_shadowed(&other),
+        "NAT allows a loopback DNS upstream on an unmapped host port"
+    );
+    other = config;
+    other.dns_ip = 0x08080808U;
+    nic_nat_test_check(
+        !nat_dns_upstream_shadowed(&other),
+        "NAT allows a non-loopback DNS upstream on a mapped host port"
+    );
+
+    NatContext_t *context = (NatContext_t *)calloc(1, sizeof(*context));
+    if (context == NULL) {
+        nic_nat_test_check(false, "allocate NAT context for DNS upstream test");
+        return;
+    }
+    context->config = config;
+    bool fallback = nat_resolve_upstream_dns(context);
+    nic_nat_test_check(
+        fallback && context->upstream_dns_port == 53U && context->upstream_dns_ip != 0,
+        "shadowed DNS upstream falls back to host DNS on port 53"
+    );
+
+    memset(context, 0, sizeof(*context));
+    context->config = other;
+    fallback = nat_resolve_upstream_dns(context);
+    nic_nat_test_check(
+        !fallback && context->upstream_dns_ip == 0x08080808U && context->upstream_dns_port == 9898U,
+        "explicit non-shadowed DNS upstream is honored"
+    );
+    free(context);
+}
+
 static void test_nat_arp_dhcp_icmp(void) {
     NatTestState_t state;
     NicNatConfig_t config = make_nat_config(NAT_LOOPBACK_IP, 53);
@@ -413,6 +465,7 @@ int main(void) {
         return 1;
     }
     test_nat_validation_and_conflicts();
+    test_nat_dns_upstream_shadowing();
     test_nat_arp_dhcp_icmp();
     test_nat_dns_and_udp();
     nic_nat_run_tcp_test();

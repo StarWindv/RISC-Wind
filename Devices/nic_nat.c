@@ -525,7 +525,7 @@ bool nic_backend_nat_init_with_error(
     }
     context->wake_receiver = INVALID_SOCKET;
     context->wake_sender = INVALID_SOCKET;
-    nat_resolve_upstream_dns(context);
+    bool dns_fallback = nat_resolve_upstream_dns(context);
     InitializeCriticalSection(&context->queue_lock);
     bool queue_initialized = true;
     bool icmp_initialized = false;
@@ -604,6 +604,29 @@ bool nic_backend_nat_init_with_error(
     memset(backend, 0, sizeof(*backend));
     backend->ops = &nat_backend_ops;
     backend->context = context;
+    if (dns_fallback) {
+        uint32_t configured_ip = config->dns_ip;
+        uint16_t configured_port = config->dns_port == 0 ? 53U : config->dns_port;
+        uint32_t host_ip = context->upstream_dns_ip;
+        uint16_t host_port = context->upstream_dns_port;
+        fprintf(
+            stderr,
+            "[NIC] NAT DNS upstream %u.%u.%u.%u:%u is shadowed by a UDP port map on host port %u; "
+            "using host DNS %u.%u.%u.%u:%u instead\n",
+            (unsigned int)(configured_ip >> 24) & 0xFFU,
+            (unsigned int)(configured_ip >> 16) & 0xFFU,
+            (unsigned int)(configured_ip >> 8) & 0xFFU,
+            (unsigned int)configured_ip & 0xFFU,
+            (unsigned int)configured_port,
+            (unsigned int)configured_port,
+            (unsigned int)(host_ip >> 24) & 0xFFU,
+            (unsigned int)(host_ip >> 16) & 0xFFU,
+            (unsigned int)(host_ip >> 8) & 0xFFU,
+            (unsigned int)host_ip & 0xFFU,
+            (unsigned int)host_port
+        );
+        fflush(stderr);
+    }
     return true;
 }
 

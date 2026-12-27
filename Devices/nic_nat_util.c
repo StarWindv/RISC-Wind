@@ -87,34 +87,59 @@ static bool nat_parse_dotted_ipv4(const char *text, uint32_t *ip_out) {
     return true;
 }
 
-void nat_resolve_upstream_dns(NatContext_t *context) {
-    context->upstream_dns_ip = context->config.dns_ip;
-    context->upstream_dns_port = context->config.dns_port == 0 ? 53U : context->config.dns_port;
-    if (context->upstream_dns_ip != 0) {
-        return;
+bool nat_dns_upstream_shadowed(const NicNatConfig_t *config) {
+    if (config == NULL || config->dns_ip == 0 || (config->dns_ip >> 24) != 127U) {
+        return false;
     }
-    context->upstream_dns_ip = 0x08080808U;
+    uint16_t port = config->dns_port == 0 ? 53U : config->dns_port;
+    for (uint32_t index = 0; index < config->port_mapping_count; index++) {
+        const NicPortMapping_t *mapping = &config->port_mappings[index];
+        if (mapping->protocol == 2U && mapping->host_port == port) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static uint32_t nat_auto_host_dns(void) {
+    uint32_t server = 0x08080808U;
     ULONG size = sizeof(FIXED_INFO);
     FIXED_INFO *info = (FIXED_INFO *)HeapAlloc(GetProcessHeap(), 0, size);
     if (info == NULL) {
-        return;
+        return server;
     }
     DWORD result = GetNetworkParams(info, &size);
     if (result == ERROR_BUFFER_OVERFLOW) {
         HeapFree(GetProcessHeap(), 0, info);
         info = (FIXED_INFO *)HeapAlloc(GetProcessHeap(), 0, size);
         if (info == NULL) {
-            return;
+            return server;
         }
         result = GetNetworkParams(info, &size);
     }
     if (result == ERROR_SUCCESS && info->CurrentDnsServer != NULL && info->CurrentDnsServer->IpAddress.String[0] != '\0') {
         uint32_t parsed = 0;
         if (nat_parse_dotted_ipv4(info->CurrentDnsServer->IpAddress.String, &parsed) && parsed != 0) {
-            context->upstream_dns_ip = parsed;
+            server = parsed;
         }
     }
     HeapFree(GetProcessHeap(), 0, info);
+    return server;
+}
+
+bool nat_resolve_upstream_dns(NatContext_t *context) {
+    uint16_t configured_port = context->config.dns_port == 0 ? 53U : context->config.dns_port;
+    context->upstream_dns_ip = context->config.dns_ip;
+    context->upstream_dns_port = configured_port;
+    bool shadowed = nat_dns_upstream_shadowed(&context->config);
+    if (context->upstream_dns_ip != 0 && !shadowed) {
+        return false;
+    }
+    if (shadowed) {
+        context->upstream_dns_port = 53U;
+    }
+    context->upstream_dns_ip = nat_auto_host_dns();
+    return shadowed;
 }
 
 struct sockaddr_in nat_sockaddr(uint32_t ip_host_order, uint16_t port) {
