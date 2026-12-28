@@ -85,6 +85,8 @@ add_library(ext2_core STATIC
 
 add_library(cpu_core STATIC
     CPU/cpu.c
+    CPU/cpu_memory.c
+    CPU/cpu_execute.c
     CPU/cpu_system.c
     CPU/mmu.c
     CPU/mmu_io.c
