@@ -5,8 +5,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <windows.h>
-#include "./mmio.h"
-#include "./interrupt_controller.h"
+#include "../mmio.h"
+#include "../interrupt_controller.h"
 #include "./nic_backend.h"
 
 #define NIC_QUEUE_COUNT 1U

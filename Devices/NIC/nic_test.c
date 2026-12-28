@@ -6,7 +6,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 
-#include "../CPU/cpu.h"
+#include "../../CPU/cpu.h"
 #include "./nic.h"
 #include "./nic_internal.h"
 #include "./nic_proto.h"
