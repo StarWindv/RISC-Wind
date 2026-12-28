@@ -101,6 +101,8 @@ if(WIND_ENABLE_JIT)
     enable_language(ASM)
     add_library(cpu_jit STATIC
         CPU/jit/wind_jit.c
+        CPU/jit/wind_jit_emit.c
+        CPU/jit/wind_jit_translate.c
         CPU/jit/x64_templates.S
     )
     target_include_directories(cpu_jit PUBLIC CPU)
