@@ -13,28 +13,30 @@ RISC-Wind 是一套自定义 64 位指令集 (Wind) 实验平台:
 
 ## 快速开始
 
-需要 CMake 4.4+ 与 Clang/GCC; Windows 上可使用 MinGW Makefiles:
+需要 CMake 4.4+ 与 Clang/GCC，支持 Windows（MinGW Makefiles 或 Ninja）及 macOS/Linux（Ninja 或 Unix Makefiles）：
 
-```powershell
-cmake -S . -B build -G "MinGW Makefiles"
+```bash
+cmake -S . -B build -G Ninja
 cmake --build build -j 4
 ctest --test-dir build --output-on-failure
 ```
 
-生成 `build/windasm.exe`、`build/windld.exe`、`build/emulator.exe` 与 `build/wdos_*` 宿主工具.
-LLVM 18 后端 `Compiler/llvm/` 使用独立 CMake 工程构建, 步骤见
-[构建文档](docs/getting-started/build.md#构建-llvm-18-后端).
+Windows 上也可使用 `-G "MinGW Makefiles"`。
+
+生成 `build/windasm`、`build/windld`、`build/emulator`（Windows 下带 `.exe` 后缀）与 `build/wdos_*` 宿主工具。
+LLVM 18 后端 `Compiler/llvm/` 使用独立 CMake 工程构建，步骤见
+[构建文档](docs/getting-started/build.md#构建-llvm-18-后端)。
 
 构建并运行 wdos 镜像:
 
-```powershell
+```bash
 python Examples/wdos/build.py --out .temp/wdos
-build/emulator.exe .temp/wdos/run/config.bin --disk .temp/wdos/run/ssd.img
+build/emulator .temp/wdos/run/config.bin --disk .temp/wdos/run/ssd.img
 ```
 
 启用网络功能时传入 `--nic-backend nat` (可选 `--port-map` 映射入站端口):
 
-```powershell
+```bash
 python Examples/wdos/build.py --out .temp/wdos_net --nic-backend nat
 ```
 
@@ -69,3 +71,9 @@ python Examples/wdos/build.py --out .temp/wdos_net --nic-backend nat
 
 - [M2-Planet-Wind](https://github.com/StarWindv/M2-Planet-Wind): 运行在 Wind 上并自举的 M2-Planet 移植;
 - [picolibc-wind](https://github.com/StarWindv/picolibc-wind): 带 Wind 机器层、软浮点与 POSIX socket 的 picolibc 移植.
+
+## 开源协议与署名
+
+- **原作者**：[星灿长风v (StarWindv)](https://github.com/StarWindv)（上游仓库：[StarWindv/RISC-Wind](https://github.com/StarWindv/RISC-Wind)）
+- **开源协议**：本项目基于 [Apache License 2.0](LICENSE) 协议开源发布，版权、修改声明与第三方组件协议详见 [`NOTICE`](NOTICE)。
+- **修改说明**：本仓库（`GeminiMortal/RISC-Wind`）基于上游 Apache-2.0 开源版本修改，补充了 macOS/Linux 宿主层 POSIX 支持、跨平台 CMake 构建适配及相关文档更新；具体修改清单见 [`NOTICE`](NOTICE)，参与贡献请查阅 [`CONTRIBUTING.md`](CONTRIBUTING.md)。

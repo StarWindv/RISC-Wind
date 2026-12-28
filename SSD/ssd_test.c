@@ -1,9 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./ssd.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <windows.h>
+#include "../Image/host_platform.h"
 
 #define TEST_MEMORY_SIZE (256U * 1024U)
 #define TEST_BLOCK_COUNT 16ULL
@@ -13,7 +15,7 @@
 #define TEST_INFO_ADDRESS 0xA000ULL
 
 struct TestMemory {
-    CRITICAL_SECTION lock;
+    host_mutex_t lock;
     uint8_t *data;
     uint64_t size;
 };
@@ -56,9 +58,9 @@ static bool test_memory_read_bytes(void *context, uint64_t address, void *destin
     if (!test_memory_range_is_valid(memory, address, length)) {
         return false;
     }
-    EnterCriticalSection(&memory->lock);
+    host_mutex_lock(&memory->lock);
     memcpy(destination, memory->data + address, (size_t)length);
-    LeaveCriticalSection(&memory->lock);
+    host_mutex_unlock(&memory->lock);
     return true;
 }
 
@@ -67,9 +69,9 @@ static bool test_memory_write_bytes(void *context, uint64_t address, const void 
     if (!test_memory_range_is_valid(memory, address, length)) {
         return false;
     }
-    EnterCriticalSection(&memory->lock);
+    host_mutex_lock(&memory->lock);
     memcpy(memory->data + address, source, (size_t)length);
-    LeaveCriticalSection(&memory->lock);
+    host_mutex_unlock(&memory->lock);
     return true;
 }
 
@@ -88,26 +90,26 @@ static void test_memory_write_u64(struct TestMemory *memory, uint64_t address, u
 }
 
 static void test_memory_zero(struct TestMemory *memory, uint64_t address, uint64_t length) {
-    EnterCriticalSection(&memory->lock);
+    host_mutex_lock(&memory->lock);
     memset(memory->data + address, 0, (size_t)length);
-    LeaveCriticalSection(&memory->lock);
+    host_mutex_unlock(&memory->lock);
 }
 
 static void test_memory_fill(struct TestMemory *memory, uint64_t address, uint64_t length) {
-    EnterCriticalSection(&memory->lock);
+    host_mutex_lock(&memory->lock);
     for (uint64_t index = 0; index < length; index++) {
         memory->data[address + index] = (uint8_t)((index * 37U + 11U) & 0xFFU);
     }
-    LeaveCriticalSection(&memory->lock);
+    host_mutex_unlock(&memory->lock);
 }
 
 static bool test_memory_equal_ranges(struct TestMemory *memory, uint64_t left, uint64_t right, uint64_t length) {
     bool equal = true;
-    EnterCriticalSection(&memory->lock);
+    host_mutex_lock(&memory->lock);
     if (memcmp(memory->data + left, memory->data + right, (size_t)length) != 0) {
         equal = false;
     }
-    LeaveCriticalSection(&memory->lock);
+    host_mutex_unlock(&memory->lock);
     return equal;
 }
 
@@ -147,7 +149,7 @@ static bool test_submit_and_wait(
             printf("[PASS] %s\n", description);
             return true;
         }
-        Sleep(1);
+        host_sleep_ms(1);
     }
     fprintf(stderr, "[FAIL] %s: timeout\n", description);
     failures++;
@@ -175,7 +177,7 @@ int main(int argc, char **argv) {
     memset(&memory, 0, sizeof(memory));
     memory.data = calloc(1, TEST_MEMORY_SIZE);
     memory.size = TEST_MEMORY_SIZE;
-    InitializeCriticalSection(&memory.lock);
+    host_mutex_init(&memory.lock);
 
     SSD_t *ssd = NULL;
     if (memory.data == NULL) {
@@ -326,7 +328,7 @@ cleanup:
     if (ssd != NULL) {
         ssd_close(ssd);
     }
-    DeleteCriticalSection(&memory.lock);
+    host_mutex_destroy(&memory.lock);
     free(memory.data);
     remove(image_path);
     if (failures != 0) {

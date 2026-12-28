@@ -1,9 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./image_file.h"
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <windows.h>
+#include "../Image/host_platform.h"
 
+#ifdef _WIN32
 static wchar_t *image_file_utf8_to_wide(const char *text) {
     int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, NULL, 0);
     if (length <= 0) {
@@ -19,6 +22,7 @@ static wchar_t *image_file_utf8_to_wide(const char *text) {
     }
     return wide;
 }
+#endif
 
 enum ImageFileResult image_file_read(
     const char *path,
@@ -32,15 +36,21 @@ enum ImageFileResult image_file_read(
     if (path == NULL || destination == NULL || actual_size == NULL) {
         return IMAGE_FILE_INVALID_PATH;
     }
+    FILE *file = NULL;
+#ifdef _WIN32
     wchar_t *wide_path = image_file_utf8_to_wide(path);
     if (wide_path == NULL) {
         return IMAGE_FILE_INVALID_PATH;
     }
-    FILE *file = _wfopen(wide_path, L"rb");
+    file = _wfopen(wide_path, L"rb");
     free(wide_path);
+#else
+    file = fopen(path, "rb");
+#endif
     if (file == NULL) {
         return IMAGE_FILE_OPEN_FAILED;
     }
+#ifdef _WIN32
     if (_fseeki64(file, 0, SEEK_END) != 0) {
         fclose(file);
         return IMAGE_FILE_SEEK_FAILED;
@@ -54,6 +64,21 @@ enum ImageFileResult image_file_read(
         fclose(file);
         return IMAGE_FILE_SEEK_FAILED;
     }
+#else
+    if (fseeko(file, 0, SEEK_END) != 0) {
+        fclose(file);
+        return IMAGE_FILE_SEEK_FAILED;
+    }
+    off_t file_size = ftello(file);
+    if (file_size < 0 || (uint64_t)file_size > maximum_size) {
+        fclose(file);
+        return IMAGE_FILE_TOO_LARGE;
+    }
+    if (fseeko(file, 0, SEEK_SET) != 0) {
+        fclose(file);
+        return IMAGE_FILE_SEEK_FAILED;
+    }
+#endif
     size_t expected = (size_t)file_size;
     size_t received = fread(destination, 1, expected, file);
     fclose(file);

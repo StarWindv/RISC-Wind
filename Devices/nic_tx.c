@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./nic_internal.h"
 #include "./nic_proto.h"
 
@@ -51,16 +53,16 @@ void nic_process_tx(NicDevice_t *device) {
         uint64_t frame_end = 0;
         NicQueue_t *queue = &device->queues[0];
 
-        EnterCriticalSection(&device->lock);
+        host_mutex_lock(&device->lock);
         if ((device->control & NIC_CTRL_TX_ENABLE) == 0
             || (queue->tx_ctrl & NIC_QUEUE_CTRL_ENABLE) == 0) {
-            LeaveCriticalSection(&device->lock);
+            host_mutex_unlock(&device->lock);
             break;
         }
         if (!nic_ring_valid(device, queue->tx_base, queue->tx_count)) {
             InterruptController_t *controller = NULL;
             bool raise = nic_request_cause_locked(device, NIC_INT_EERR, &controller);
-            LeaveCriticalSection(&device->lock);
+            host_mutex_unlock(&device->lock);
             if (raise && controller != NULL) {
                 intc_raise(controller, INTC_LINE_NIC);
             }
@@ -68,13 +70,13 @@ void nic_process_tx(NicDevice_t *device) {
         }
         uint64_t available = queue->tx_tail - queue->tx_head;
         if (available == 0) {
-            LeaveCriticalSection(&device->lock);
+            host_mutex_unlock(&device->lock);
             break;
         }
         if (available > queue->tx_count) {
             InterruptController_t *controller = NULL;
             bool raise = nic_request_cause_locked(device, NIC_INT_EERR, &controller);
-            LeaveCriticalSection(&device->lock);
+            host_mutex_unlock(&device->lock);
             if (raise && controller != NULL) {
                 intc_raise(controller, INTC_LINE_NIC);
             }
@@ -115,14 +117,14 @@ void nic_process_tx(NicDevice_t *device) {
         if (ring_error) {
             InterruptController_t *controller = NULL;
             bool raise = nic_request_cause_locked(device, NIC_INT_EERR, &controller);
-            LeaveCriticalSection(&device->lock);
+            host_mutex_unlock(&device->lock);
             if (raise && controller != NULL) {
                 intc_raise(controller, INTC_LINE_NIC);
             }
             break;
         }
         if (!saw_eop) {
-            LeaveCriticalSection(&device->lock);
+            host_mutex_unlock(&device->lock);
             break;
         }
         frame_end = cursor;
@@ -205,7 +207,7 @@ void nic_process_tx(NicDevice_t *device) {
             device->statistics[NIC_STAT_TX_ERRORS]++;
             InterruptController_t *controller = NULL;
             bool raise = nic_request_cause_locked(device, NIC_INT_EERR, &controller);
-            LeaveCriticalSection(&device->lock);
+            host_mutex_unlock(&device->lock);
             if (raise && controller != NULL) {
                 intc_raise(controller, INTC_LINE_NIC);
             }
@@ -213,7 +215,7 @@ void nic_process_tx(NicDevice_t *device) {
         }
         NicBackend_t *backend = device->backend;
         bool link_up = device->link_up;
-        LeaveCriticalSection(&device->lock);
+        host_mutex_unlock(&device->lock);
 
         bool sent = false;
         if (link_up && backend != NULL && backend->ops != NULL && backend->ops->transmit != NULL) {
@@ -221,7 +223,7 @@ void nic_process_tx(NicDevice_t *device) {
         }
         InterruptController_t *controller = NULL;
         bool raise = false;
-        EnterCriticalSection(&device->lock);
+        host_mutex_lock(&device->lock);
         if (sent) {
             device->statistics[NIC_STAT_TX_PACKETS]++;
             device->statistics[NIC_STAT_TX_BYTES] += wire_length;
@@ -232,7 +234,7 @@ void nic_process_tx(NicDevice_t *device) {
             device->statistics[NIC_STAT_TX_DROPPED]++;
             raise = nic_request_cause_locked(device, NIC_INT_EERR, &controller);
         }
-        LeaveCriticalSection(&device->lock);
+        host_mutex_unlock(&device->lock);
         if (raise && controller != NULL) {
             intc_raise(controller, INTC_LINE_NIC);
         }

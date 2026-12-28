@@ -66,7 +66,7 @@ endfunction()
 
 run_wdos_session("${SOURCEDIR}/Examples/wdos/tests/session1.txt" 800000000 SESSION1_OUTPUT)
 
-require_text("${SESSION1_OUTPUT}" "Wind Disk Operating System 0.0.1" "session1 version")
+require_text("${SESSION1_OUTPUT}" "Wind Disk Operating System With GeminiMortal 0.0.1" "session1 version")
 require_text("${SESSION1_OUTPUT}" "[WDOS] mounted ext2 volume 'wdos'" "session1 mounted")
 require_text("${SESSION1_OUTPUT}" "hello wdos" "session1 redirect and cat")
 require_text("${SESSION1_OUTPUT}" "renamed.txt" "session1 mv")

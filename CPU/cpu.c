@@ -342,10 +342,23 @@ CPU_NOINLINE bool cpu_fetch_u64_slow(CPU_t *cpu, uint64_t address, uint64_t *val
     }
     if (CPU_LIKELY(aligned)) {
         if (CPU_LIKELY(page != NULL)) {
-            *value = __atomic_load_n(
-                (const uint64_t *)(const void *)(page + (address & MMU_PAGE_MASK)),
-                __ATOMIC_ACQUIRE
-            );
+            uint64_t v;
+            memcpy(&v, page + (address & MMU_PAGE_MASK), sizeof(v));
+            *value = v;
+            if (!cpu_is_user_mode(cpu)) {
+                uint64_t page_number = address >> MMU_PAGE_SHIFT;
+                if (!cpu_page_overlaps_mmio(cpu, page_number)) {
+                    CPUPageCacheEntry_t *entry = cpu_page_cache_slot(cpu, page_number);
+                    if (entry->key == page_number + 1ULL
+                            && entry->host == page
+                            && entry->perm_version == mmu->region_version
+                            && (entry->allow_mask & MMU_PERM_EXECUTE) != 0) {
+                        cpu->exec_page_key = page_number;
+                        cpu->exec_page_host = page;
+                        cpu->exec_page_version = mmu->region_version;
+                    }
+                }
+            }
         } else {
             *value = 0;
         }
@@ -487,32 +500,40 @@ CPU_NOINLINE bool cpu_write_u64_slow(CPU_t *cpu, uint64_t address, uint64_t valu
 
 CPU_ALWAYS_INLINE bool cpu_fetch_u64(CPU_t *cpu, uint64_t address, uint64_t *value) {
     MMU_t *mmu = &cpu->mmu;
+    if (CPU_UNLIKELY(address > mmu->size || 8ULL > mmu->size - address)) {
+        uint64_t fallback = 0;
+        bool ok = cpu_fetch_u64_slow(cpu, address, &fallback);
+        if (ok) {
+            *value = fallback;
+        }
+        return ok;
+    }
     uint64_t page_number = address >> MMU_PAGE_SHIFT;
     if (CPU_LIKELY(cpu->exec_page_key == page_number
+            && cpu->exec_page_host != NULL
             && cpu->exec_page_version == mmu->region_version
             && !cpu_is_user_mode(cpu)
             && cpu_aligned_page_offset(address)
             && !cpu_mmio_range8(cpu, address))) {
-        *value = __atomic_load_n(
-            (const uint64_t *)(const void *)(cpu->exec_page_host + (address & MMU_PAGE_MASK)),
-            __ATOMIC_ACQUIRE
-        );
+        uint64_t v;
+        memcpy(&v, cpu->exec_page_host + (address & MMU_PAGE_MASK), sizeof(v));
+        *value = v;
         return true;
     }
     CPUPageCacheEntry_t *entry = cpu_page_cache_slot(cpu, page_number);
-    if (CPU_LIKELY(entry->key == page_number
-        && entry->perm_version == mmu->region_version
-        && (entry->allow_mask & MMU_PERM_EXECUTE) != 0
-        && !cpu_is_user_mode(cpu)
-        && cpu_aligned_page_offset(address)
-        && !cpu_mmio_range8(cpu, address))) {
+    if (CPU_LIKELY(entry->key == page_number + 1ULL
+            && entry->host != NULL
+            && entry->perm_version == mmu->region_version
+            && (entry->allow_mask & MMU_PERM_EXECUTE) != 0
+            && !cpu_is_user_mode(cpu)
+            && cpu_aligned_page_offset(address)
+            && !cpu_mmio_range8(cpu, address))) {
         cpu->exec_page_key = page_number;
         cpu->exec_page_host = entry->host;
         cpu->exec_page_version = mmu->region_version;
-        *value = __atomic_load_n(
-            (const uint64_t *)(const void *)(entry->host + (address & MMU_PAGE_MASK)),
-            __ATOMIC_ACQUIRE
-        );
+        uint64_t v;
+        memcpy(&v, entry->host + (address & MMU_PAGE_MASK), sizeof(v));
+        *value = v;
         return true;
     }
     uint64_t fallback = 0;
@@ -525,8 +546,12 @@ CPU_ALWAYS_INLINE bool cpu_fetch_u64(CPU_t *cpu, uint64_t address, uint64_t *val
 
 CPU_ALWAYS_INLINE bool cpu_data_page_fast(CPU_t *cpu, uint64_t address, uint32_t required, uint8_t **host_out) {
     MMU_t *mmu = &cpu->mmu;
+    if (CPU_UNLIKELY(address > mmu->size || 8ULL > mmu->size - address)) {
+        return false;
+    }
     uint64_t page_number = address >> MMU_PAGE_SHIFT;
     if (CPU_LIKELY(cpu->data_page_key == page_number
+            && cpu->data_page_host != NULL
             && cpu->data_page_version == mmu->region_version
             && (cpu->data_page_allow & required) != 0
             && !cpu_is_user_mode(cpu)
@@ -538,8 +563,9 @@ CPU_ALWAYS_INLINE bool cpu_data_page_fast(CPU_t *cpu, uint64_t address, uint32_t
 }
 
 CPU_ALWAYS_INLINE void cpu_data_page_update(CPU_t *cpu, uint64_t page_number, const CPUPageCacheEntry_t *entry) {
-    if (CPU_UNLIKELY(cpu_page_overlaps_mmio(cpu, page_number))) {
+    if (CPU_UNLIKELY(entry->host == NULL || cpu_page_overlaps_mmio(cpu, page_number))) {
         cpu->data_page_key = CPU_PAGE_KEY_INVALID;
+        cpu->data_page_host = NULL;
         return;
     }
     cpu->data_page_key = page_number;
@@ -551,26 +577,33 @@ CPU_ALWAYS_INLINE void cpu_data_page_update(CPU_t *cpu, uint64_t page_number, co
 CPU_ALWAYS_INLINE bool cpu_read_u64(CPU_t *cpu, uint64_t address, uint64_t *value) {
     uint8_t *page = NULL;
     if (CPU_LIKELY(cpu_data_page_fast(cpu, address, MMU_PERM_READ, &page))) {
-        *value = __atomic_load_n(
-            (const uint64_t *)(const void *)(page + (address & MMU_PAGE_MASK)),
-            __ATOMIC_ACQUIRE
-        );
+        uint64_t v;
+        memcpy(&v, page + (address & MMU_PAGE_MASK), sizeof(v));
+        *value = v;
         return true;
     }
     MMU_t *mmu = &cpu->mmu;
+    if (CPU_UNLIKELY(address > mmu->size || 8ULL > mmu->size - address)) {
+        uint64_t fallback = 0;
+        bool ok = cpu_read_u64_slow(cpu, address, &fallback);
+        if (ok) {
+            *value = fallback;
+        }
+        return ok;
+    }
     uint64_t page_number = address >> MMU_PAGE_SHIFT;
     CPUPageCacheEntry_t *entry = cpu_page_cache_slot(cpu, page_number);
     if (CPU_LIKELY(entry->key == page_number + 1ULL
-        && entry->perm_version == mmu->region_version
-        && (entry->allow_mask & MMU_PERM_READ) != 0
-        && !cpu_is_user_mode(cpu)
-        && cpu_aligned_page_offset(address)
-        && !cpu_mmio_range8(cpu, address))) {
+            && entry->host != NULL
+            && entry->perm_version == mmu->region_version
+            && (entry->allow_mask & MMU_PERM_READ) != 0
+            && !cpu_is_user_mode(cpu)
+            && cpu_aligned_page_offset(address)
+            && !cpu_mmio_range8(cpu, address))) {
         cpu_data_page_update(cpu, page_number, entry);
-        *value = __atomic_load_n(
-            (const uint64_t *)(const void *)(entry->host + (address & MMU_PAGE_MASK)),
-            __ATOMIC_ACQUIRE
-        );
+        uint64_t v;
+        memcpy(&v, entry->host + (address & MMU_PAGE_MASK), sizeof(v));
+        *value = v;
         return true;
     }
     uint64_t fallback = 0;
@@ -584,28 +617,24 @@ CPU_ALWAYS_INLINE bool cpu_read_u64(CPU_t *cpu, uint64_t address, uint64_t *valu
 CPU_ALWAYS_INLINE bool cpu_write_u64_internal(CPU_t *cpu, uint64_t address, uint64_t value) {
     uint8_t *page = NULL;
     if (CPU_LIKELY(cpu_data_page_fast(cpu, address, MMU_PERM_WRITE, &page))) {
-        __atomic_store_n(
-            (uint64_t *)(void *)(page + (address & MMU_PAGE_MASK)),
-            value,
-            __ATOMIC_RELEASE
-        );
+        memcpy(page + (address & MMU_PAGE_MASK), &value, sizeof(value));
         return true;
     }
     MMU_t *mmu = &cpu->mmu;
+    if (CPU_UNLIKELY(address > mmu->size || 8ULL > mmu->size - address)) {
+        return cpu_write_u64_slow(cpu, address, value);
+    }
     uint64_t page_number = address >> MMU_PAGE_SHIFT;
     CPUPageCacheEntry_t *entry = cpu_page_cache_slot(cpu, page_number);
     if (CPU_LIKELY(entry->key == page_number + 1ULL
-        && entry->perm_version == mmu->region_version
-        && (entry->allow_mask & MMU_PERM_WRITE) != 0
-        && !cpu_is_user_mode(cpu)
-        && cpu_aligned_page_offset(address)
-        && !cpu_mmio_range8(cpu, address))) {
+            && entry->host != NULL
+            && entry->perm_version == mmu->region_version
+            && (entry->allow_mask & MMU_PERM_WRITE) != 0
+            && !cpu_is_user_mode(cpu)
+            && cpu_aligned_page_offset(address)
+            && !cpu_mmio_range8(cpu, address))) {
         cpu_data_page_update(cpu, page_number, entry);
-        __atomic_store_n(
-            (uint64_t *)(void *)(entry->host + (address & MMU_PAGE_MASK)),
-            value,
-            __ATOMIC_RELEASE
-        );
+        memcpy(entry->host + (address & MMU_PAGE_MASK), &value, sizeof(value));
         return true;
     }
     return cpu_write_u64_slow(cpu, address, value);
@@ -632,7 +661,11 @@ static const uint64_t cpu_immediate_masks[6] = {
 static inline bool decode_immediate_value(CPU_t *cpu, uint64_t address, uint64_t instruction, uint64_t *value) {
     (void)address;
     uint64_t immlen = INST_GET_IMMLEN(instruction);
-    if (immlen > 5) {
+    if (CPU_LIKELY(immlen == 5U)) {
+        *value = INST_GET_IMM(instruction);
+        return true;
+    }
+    if (CPU_UNLIKELY(immlen > 5U)) {
         cpu_raise_exception(cpu, CPU_VECTOR_ILLEGAL_INSTRUCTION, 0);
         return false;
     }
@@ -839,12 +872,12 @@ static inline bool decode_scalar_operands(
     uint64_t tag = INST_GET_IMM_TAG(instruction);
     *immediate_is_s2 = false;
 
-    if (tag == 0) {
+    if (CPU_LIKELY(tag == 0)) {
         *left = cpu->reg_s[s1];
         *right = cpu->reg_s[s2];
         return true;
     }
-    if (tag == IMM_TAG_ALU_HAS_IMMEDIATE) {
+    if (CPU_LIKELY(tag == IMM_TAG_ALU_HAS_IMMEDIATE)) {
         if (!decode_immediate_value(cpu, address, instruction, left)) {
             return false;
         }
@@ -1119,6 +1152,9 @@ bool cpu_init_with_memory(CPU_t *cpu, uint64_t memory_size, uint64_t reset_vecto
     memset(cpu, 0, sizeof(CPU_t));
     cpu->exec_page_key = CPU_PAGE_KEY_INVALID;
     cpu->data_page_key = CPU_PAGE_KEY_INVALID;
+    for (size_t index = 0; index < CPU_DECODED_CACHE_SLOTS; index++) {
+        cpu->decoded_cache[index].page_number = CPU_PAGE_KEY_INVALID;
+    }
     if (!mmu_init(&cpu->mmu, memory_size)) {
         return false;
     }
@@ -1155,6 +1191,13 @@ void cpu_destroy(CPU_t *cpu) {
     cpu->data_page_allow = 0;
     memset(cpu->page_cache, 0, sizeof(cpu->page_cache));
     memset(cpu->perm_cache, 0, sizeof(cpu->perm_cache));
+    for (size_t index = 0; index < CPU_DECODED_CACHE_SLOTS; index++) {
+        free(cpu->decoded_cache[index].entries);
+        cpu->decoded_cache[index].entries = NULL;
+        cpu->decoded_cache[index].page_number = CPU_PAGE_KEY_INVALID;
+        cpu->decoded_cache[index].perm_version = 0;
+        cpu->decoded_cache[index].host = NULL;
+    }
 }
 
 void reset_cpu(CPU_t *cpu, uint64_t reset_vector) {
@@ -1162,6 +1205,18 @@ void reset_cpu(CPU_t *cpu, uint64_t reset_vector) {
         cpu->reg_s[index] = 0;
     }
     cpu->reg_s[NIP] = reset_vector;
+    cpu->exec_page_key = CPU_PAGE_KEY_INVALID;
+    cpu->exec_page_host = NULL;
+    cpu->exec_page_version = 0;
+    cpu->data_page_key = CPU_PAGE_KEY_INVALID;
+    cpu->data_page_host = NULL;
+    cpu->data_page_version = 0;
+    cpu->data_page_allow = 0;
+    for (size_t index = 0; index < CPU_DECODED_CACHE_SLOTS; index++) {
+        cpu->decoded_cache[index].page_number = CPU_PAGE_KEY_INVALID;
+        cpu->decoded_cache[index].perm_version = 0;
+        cpu->decoded_cache[index].host = NULL;
+    }
     cpu->is_halt = false;
     cpu->is_waiting = false;
     cpu->is_fault = false;
@@ -1336,6 +1391,111 @@ void step_cpu(CPU_t *cpu) {
 #pragma GCC diagnostic ignored "-Wpedantic"
 #endif
 
+static void cpu_decode_instruction(uint64_t instruction, DecodedInst_t *di) {
+    uint8_t s1 = (uint8_t)INST_GET_S1(instruction);
+    uint8_t s2 = (uint8_t)INST_GET_S2(instruction);
+    uint8_t rd = (uint8_t)INST_GET_RD(instruction);
+    uint8_t imm_tag = (uint8_t)INST_GET_IMM_TAG(instruction);
+    uint64_t immlen = INST_GET_IMMLEN(instruction);
+    bool imm_valid = immlen <= 5U;
+    uint8_t dispatch = (uint8_t)cpu_decode_dispatch(instruction);
+
+    uint16_t flags = DECODED_OP_VALID | (uint16_t)(dispatch & DECODED_OP_MASK);
+    if (imm_valid) {
+        flags |= DECODED_FLAG_IMM_VALID;
+    }
+    if (s1 == NIP || s2 == NIP || rd == NIP) {
+        flags |= DECODED_FLAG_USES_NIP;
+    }
+
+    switch (dispatch) {
+        case DISPATCH_JMP:
+        case DISPATCH_JZ:
+        case DISPATCH_JNZ:
+            if (imm_tag == IMM_TAG_JUMP_REGISTER) {
+                flags |= DECODED_FLAG_JUMP_VALID | DECODED_FLAG_JUMP_REG;
+            } else if ((imm_tag & ~IMM_TAG_JUMP_BACKWARD) == 0 && imm_valid) {
+                flags |= DECODED_FLAG_JUMP_VALID;
+                if ((imm_tag & IMM_TAG_JUMP_BACKWARD) != 0) {
+                    flags |= DECODED_FLAG_JUMP_BACK;
+                }
+            }
+            break;
+        case DISPATCH_SADD:
+        case DISPATCH_SSUB:
+        case DISPATCH_NANDT:
+        case DISPATCH_LGR:
+        case DISPATCH_LSFT:
+        case DISPATCH_LRSFT:
+            if (imm_tag == 0) {
+                flags |= DECODED_FLAG_ALU_REG;
+            } else if (imm_tag == IMM_TAG_ALU_HAS_IMMEDIATE && imm_valid) {
+                flags |= DECODED_FLAG_ALU_IMM_S1;
+            } else if (imm_tag == (IMM_TAG_ALU_HAS_IMMEDIATE | IMM_TAG_ALU_IMMEDIATE_S2)
+                    && imm_valid
+                    && dispatch != DISPATCH_LSFT
+                    && dispatch != DISPATCH_LRSFT) {
+                flags |= DECODED_FLAG_IMM_S2;
+            }
+            break;
+        case DISPATCH_STRAI:
+            if (imm_tag != 0 || !imm_valid) {
+                flags &= (uint16_t)~DECODED_FLAG_IMM_VALID;
+            }
+            break;
+        default:
+            break;
+    }
+
+    di->raw_word = instruction;
+    di->imm_val = imm_valid ? (uint32_t)(INST_GET_IMM(instruction) & cpu_immediate_masks[immlen]) : 0U;
+    di->op_flags = flags;
+    di->regs_pair = (uint8_t)((s1 & 0x0FU) | ((s2 & 0x0FU) << 4));
+    di->rd_tag = (uint8_t)((rd & 0x0FU) | ((imm_tag & 0x0FU) << 4));
+}
+
+CPU_NOINLINE CPUDecodedPage_t *cpu_get_decoded_page_slow(
+    CPU_t *cpu,
+    uint64_t page_number,
+    uint8_t *host,
+    uint32_t perm_version
+) {
+    size_t slot = (size_t)(page_number & (CPU_DECODED_CACHE_SLOTS - 1U));
+    CPUDecodedPage_t *page = &cpu->decoded_cache[slot];
+    if (page->entries == NULL) {
+        page->entries = calloc(CPU_DECODED_PAGE_ENTRIES, sizeof(DecodedInst_t));
+        if (page->entries == NULL) {
+            page->page_number = CPU_PAGE_KEY_INVALID;
+            page->host = NULL;
+            return NULL;
+        }
+        for (size_t i = 0; i < CPU_DECODED_PAGE_ENTRIES; i++) {
+            page->entries[i].raw_word = UINT64_MAX;
+        }
+    }
+    page->page_number = page_number;
+    page->host = host;
+    page->perm_version = perm_version;
+    return page;
+}
+
+CPU_ALWAYS_INLINE CPUDecodedPage_t *cpu_get_decoded_page(
+    CPU_t *cpu,
+    uint64_t page_number,
+    uint8_t *host,
+    uint32_t perm_version
+) {
+    size_t slot = (size_t)(page_number & (CPU_DECODED_CACHE_SLOTS - 1U));
+    CPUDecodedPage_t *page = &cpu->decoded_cache[slot];
+    if (CPU_LIKELY(page->page_number == page_number
+            && page->host == host
+            && page->perm_version == perm_version
+            && page->entries != NULL)) {
+        return page;
+    }
+    return cpu_get_decoded_page_slow(cpu, page_number, host, perm_version);
+}
+
 static uint64_t run_cpu_interpreter_limited(CPU_t *cpu, uint64_t max_steps) {
     if (cpu->is_halt) {
         return 0;
@@ -1346,13 +1506,36 @@ static uint64_t run_cpu_interpreter_limited(CPU_t *cpu, uint64_t max_steps) {
         }
         cpu->is_waiting = false;
     }
+    uint64_t step_limit = max_steps == 0 ? UINT64_MAX : max_steps;
     uint64_t steps = 0;
+    uint64_t *regs = cpu->reg_s;
+    uint64_t pc = regs[NIP];
+    MMU_t *mmu = &cpu->mmu;
+    uint32_t mmu_ver = mmu->region_version;
+    uint64_t exec_page_key = CPU_PAGE_KEY_INVALID;
+    uint8_t *exec_page_host = NULL;
+    uint32_t exec_page_ver = 0;
+    CPUDecodedPage_t *decoded_page = NULL;
+    uint64_t data_page_key = cpu->data_page_key;
+    uint8_t *data_page_host = cpu->data_page_host;
+    uint32_t data_page_version = cpu->data_page_version;
+    uint8_t data_page_allow = cpu->data_page_allow;
+
+    if (!cpu_is_user_mode(cpu)
+            && cpu->exec_page_host != NULL
+            && cpu->exec_page_key != CPU_PAGE_KEY_INVALID
+            && cpu->exec_page_version == mmu_ver
+            && !cpu_page_overlaps_mmio(cpu, cpu->exec_page_key)) {
+        exec_page_key = cpu->exec_page_key;
+        exec_page_host = cpu->exec_page_host;
+        exec_page_ver = cpu->exec_page_version;
+        decoded_page = cpu_get_decoded_page(cpu, exec_page_key, exec_page_host, exec_page_ver);
+    }
+
     uint64_t address = 0;
     uint64_t instruction = 0;
     uint64_t next_nip = 0;
-    if (!cpu_next_instruction(cpu, &address, &instruction, &next_nip)) {
-        return 1;
-    }
+    const DecodedInst_t *decoded = NULL;
     void *dispatch_table[] = {
         &&handle_halt,
         &&handle_load,
@@ -1376,92 +1559,742 @@ static uint64_t run_cpu_interpreter_limited(CPU_t *cpu, uint64_t max_steps) {
         &&handle_eret,
         &&handle_invalid
     };
-    goto dispatch_instruction;
 
-fetch_next:
-    steps++;
-    if (cpu->is_halt) {
-        return steps;
-    }
-    if (cpu->is_waiting) {
-        if (cpu_has_pending_interrupt(cpu)) {
-            cpu->is_waiting = false;
-        } else {
-            return steps;
+fetch_first:
+    {
+        uint64_t status = cpu->csr_status;
+        if (CPU_UNLIKELY((status & (CPU_STATUS_IE | CPU_STATUS_MODE)) != CPU_STATUS_MODE)) {
+            if ((status & CPU_STATUS_IE) != 0) {
+                regs[NIP] = pc;
+                if (cpu_deliver_pending_interrupt(cpu) && cpu->is_halt) {
+                    return steps;
+                }
+                pc = regs[NIP];
+                exec_page_key = CPU_PAGE_KEY_INVALID;
+                exec_page_host = NULL;
+                decoded_page = NULL;
+            }
+            goto slow_fetch;
+        }
+        if (CPU_LIKELY(exec_page_host != NULL
+                && exec_page_key == (pc >> MMU_PAGE_SHIFT)
+                && exec_page_ver == mmu_ver
+                && (pc & 7ULL) == 0)) {
+            uint64_t raw;
+            memcpy(&raw, exec_page_host + (pc & MMU_PAGE_MASK), sizeof(raw));
+            address = pc;
+            next_nip = pc + 8ULL;
+            pc = next_nip;
+            instruction = raw;
+            if (CPU_LIKELY(decoded_page != NULL)) {
+                uint64_t slot = ((pc - 8ULL) >> 3) & (CPU_DECODED_PAGE_ENTRIES - 1U);
+                DecodedInst_t *di = &decoded_page->entries[slot];
+                if (CPU_UNLIKELY(di->raw_word != raw || (di->op_flags & DECODED_OP_VALID) == 0)) {
+                    cpu_decode_instruction(raw, di);
+                }
+                decoded = di;
+                if (CPU_UNLIKELY((di->op_flags & DECODED_FLAG_USES_NIP) != 0)) {
+                    regs[NIP] = next_nip;
+                }
+                goto *dispatch_table[di->op_flags & DECODED_OP_MASK];
+            }
+            regs[NIP] = next_nip;
+            decoded = NULL;
+            goto *dispatch_table[cpu_decode_dispatch(raw)];
         }
     }
-    if (max_steps != 0 && steps >= max_steps) {
-        return steps;
-    }
-    if (!cpu_next_instruction(cpu, &address, &instruction, &next_nip)) {
+slow_fetch:
+    regs[NIP] = pc;
+    if (CPU_UNLIKELY(!cpu_next_instruction(cpu, &address, &instruction, &next_nip))) {
         steps++;
         return steps;
     }
-dispatch_instruction:
+    pc = next_nip;
+    mmu_ver = mmu->region_version;
+    decoded = NULL;
+    if (!cpu_is_user_mode(cpu)
+            && cpu->exec_page_host != NULL
+            && cpu->exec_page_key != CPU_PAGE_KEY_INVALID
+            && cpu->exec_page_version == mmu_ver
+            && !cpu_page_overlaps_mmio(cpu, cpu->exec_page_key)) {
+        exec_page_key = cpu->exec_page_key;
+        exec_page_host = cpu->exec_page_host;
+        exec_page_ver = cpu->exec_page_version;
+        decoded_page = cpu_get_decoded_page(cpu, exec_page_key, exec_page_host, exec_page_ver);
+    } else {
+        exec_page_key = CPU_PAGE_KEY_INVALID;
+        exec_page_host = NULL;
+        decoded_page = NULL;
+    }
     goto *dispatch_table[cpu_decode_dispatch(instruction)];
 
+fetch_next:
+    steps++;
+    if (CPU_UNLIKELY(cpu->is_halt)) {
+        regs[NIP] = pc;
+        return steps;
+    }
+    if (CPU_UNLIKELY(cpu->is_waiting)) {
+        if (cpu_has_pending_interrupt(cpu)) {
+            cpu->is_waiting = false;
+        } else {
+            regs[NIP] = pc;
+            return steps;
+        }
+    }
+    if (CPU_UNLIKELY(steps >= step_limit)) {
+        regs[NIP] = pc;
+        return steps;
+    }
+    goto fetch_first;
+
 handle_halt:
-    op_halt(cpu, address, instruction, next_nip);
+    if (CPU_UNLIKELY(decoded == NULL)) {
+        op_halt(cpu, address, instruction, next_nip);
+    } else {
+        cpu->is_halt = true;
+    }
+    regs[NIP] = pc;
     return steps + 1;
+
 handle_load:
+    if (CPU_LIKELY(decoded != NULL)) {
+        uint64_t addr = regs[decoded->regs_pair & 0x0FU];
+        if (CPU_LIKELY(data_page_host != NULL
+                && data_page_key == (addr >> MMU_PAGE_SHIFT)
+                && data_page_version == mmu_ver
+                && (data_page_allow & MMU_PERM_READ) != 0
+                && (addr & 7ULL) == 0)) {
+            uint64_t val;
+            memcpy(&val, data_page_host + (addr & MMU_PAGE_MASK), sizeof(val));
+            uint8_t rd = decoded->rd_tag & 0x0FU;
+            regs[rd] = val;
+            if (CPU_UNLIKELY(rd == NIP)) {
+                pc = val;
+            }
+            goto fetch_next;
+        }
+        regs[NIP] = next_nip;
+        uint64_t val = 0;
+        if (CPU_LIKELY(cpu_read_u64(cpu, addr, &val))) {
+            uint8_t rd = decoded->rd_tag & 0x0FU;
+            regs[rd] = val;
+            if (CPU_UNLIKELY(rd == NIP)) {
+                pc = val;
+            }
+        } else {
+            exec_page_host = NULL;
+            decoded_page = NULL;
+        }
+        pc = regs[NIP];
+        mmu_ver = mmu->region_version;
+        data_page_key = cpu->data_page_key;
+        data_page_host = cpu->data_page_host;
+        data_page_version = cpu->data_page_version;
+        data_page_allow = cpu->data_page_allow;
+        goto fetch_next;
+    }
     op_load(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
+    mmu_ver = mmu->region_version;
+    data_page_key = cpu->data_page_key;
+    data_page_host = cpu->data_page_host;
+    data_page_version = cpu->data_page_version;
+    data_page_allow = cpu->data_page_allow;
+    if (cpu->is_fault) {
+        exec_page_host = NULL;
+        decoded_page = NULL;
+    }
     goto fetch_next;
+
 handle_aload:
+    if (CPU_LIKELY(decoded != NULL)) {
+        uint64_t ptr_addr = regs[decoded->regs_pair & 0x0FU];
+        uint64_t ptr = 0;
+        if (CPU_LIKELY(data_page_host != NULL
+                && data_page_key == (ptr_addr >> MMU_PAGE_SHIFT)
+                && data_page_version == mmu_ver
+                && (data_page_allow & MMU_PERM_READ) != 0
+                && (ptr_addr & 7ULL) == 0)) {
+            memcpy(&ptr, data_page_host + (ptr_addr & MMU_PAGE_MASK), sizeof(ptr));
+        } else {
+            regs[NIP] = next_nip;
+            if (!cpu_read_u64(cpu, ptr_addr, &ptr)) {
+                pc = regs[NIP];
+                exec_page_host = NULL;
+                decoded_page = NULL;
+                mmu_ver = mmu->region_version;
+                data_page_key = cpu->data_page_key;
+                data_page_host = cpu->data_page_host;
+                data_page_version = cpu->data_page_version;
+                data_page_allow = cpu->data_page_allow;
+                goto fetch_next;
+            }
+            pc = regs[NIP];
+            mmu_ver = mmu->region_version;
+            data_page_key = cpu->data_page_key;
+            data_page_host = cpu->data_page_host;
+            data_page_version = cpu->data_page_version;
+            data_page_allow = cpu->data_page_allow;
+        }
+        if (CPU_LIKELY(data_page_host != NULL
+                && data_page_key == (ptr >> MMU_PAGE_SHIFT)
+                && data_page_version == mmu_ver
+                && (data_page_allow & MMU_PERM_READ) != 0
+                && (ptr & 7ULL) == 0)) {
+            uint64_t val;
+            memcpy(&val, data_page_host + (ptr & MMU_PAGE_MASK), sizeof(val));
+            uint8_t rd = decoded->rd_tag & 0x0FU;
+            regs[rd] = val;
+            if (CPU_UNLIKELY(rd == NIP)) {
+                pc = val;
+            }
+            goto fetch_next;
+        }
+        regs[NIP] = next_nip;
+        uint64_t val = 0;
+        if (CPU_LIKELY(cpu_read_u64(cpu, ptr, &val))) {
+            uint8_t rd = decoded->rd_tag & 0x0FU;
+            regs[rd] = val;
+            if (CPU_UNLIKELY(rd == NIP)) {
+                pc = val;
+            }
+        } else {
+            exec_page_host = NULL;
+            decoded_page = NULL;
+        }
+        pc = regs[NIP];
+        mmu_ver = mmu->region_version;
+        data_page_key = cpu->data_page_key;
+        data_page_host = cpu->data_page_host;
+        data_page_version = cpu->data_page_version;
+        data_page_allow = cpu->data_page_allow;
+        goto fetch_next;
+    }
     op_aload(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
+    mmu_ver = mmu->region_version;
+    data_page_key = cpu->data_page_key;
+    data_page_host = cpu->data_page_host;
+    data_page_version = cpu->data_page_version;
+    data_page_allow = cpu->data_page_allow;
+    if (cpu->is_fault) {
+        exec_page_host = NULL;
+        decoded_page = NULL;
+    }
     goto fetch_next;
+
 handle_str:
+    if (CPU_LIKELY(decoded != NULL)) {
+        uint64_t addr = regs[decoded->rd_tag & 0x0FU];
+        uint64_t val = regs[decoded->regs_pair & 0x0FU];
+        if (CPU_LIKELY(data_page_host != NULL
+                && data_page_key == (addr >> MMU_PAGE_SHIFT)
+                && data_page_version == mmu_ver
+                && (data_page_allow & MMU_PERM_WRITE) != 0
+                && (addr & 7ULL) == 0)) {
+            memcpy(data_page_host + (addr & MMU_PAGE_MASK), &val, sizeof(val));
+            if (CPU_UNLIKELY(cpu->jit_ops != NULL && cpu->jit_ops->notify_write != NULL)) {
+                cpu->jit_ops->notify_write(cpu, addr, 8ULL);
+            }
+            goto fetch_next;
+        }
+        regs[NIP] = next_nip;
+        if (CPU_UNLIKELY(!cpu_write_u64(cpu, addr, val) || cpu->mmu.region_version != exec_page_ver)) {
+            exec_page_host = NULL;
+            decoded_page = NULL;
+        }
+        pc = regs[NIP];
+        mmu_ver = mmu->region_version;
+        data_page_key = cpu->data_page_key;
+        data_page_host = cpu->data_page_host;
+        data_page_version = cpu->data_page_version;
+        data_page_allow = cpu->data_page_allow;
+        goto fetch_next;
+    }
     op_str(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
+    mmu_ver = mmu->region_version;
+    data_page_key = cpu->data_page_key;
+    data_page_host = cpu->data_page_host;
+    data_page_version = cpu->data_page_version;
+    data_page_allow = cpu->data_page_allow;
+    if (cpu->is_fault) {
+        exec_page_host = NULL;
+        decoded_page = NULL;
+    }
     goto fetch_next;
-handle_strai:
-    op_strai(cpu, address, instruction, next_nip);
-    goto fetch_next;
-handle_stra:
-    op_stra(cpu, address, instruction, next_nip);
-    goto fetch_next;
-handle_copy:
-    op_copy(cpu, address, instruction, next_nip);
-    goto fetch_next;
-handle_jmp:
-    op_jmp(cpu, address, instruction, next_nip);
-    goto fetch_next;
-handle_jz:
-    op_jz(cpu, address, instruction, next_nip);
-    goto fetch_next;
-handle_jnz:
-    op_jnz(cpu, address, instruction, next_nip);
-    goto fetch_next;
+
 handle_astr:
+    if (CPU_LIKELY(decoded != NULL)) {
+        uint64_t addr = regs[decoded->rd_tag & 0x0FU];
+        uint64_t val = regs[decoded->regs_pair & 0x0FU];
+        if (CPU_LIKELY(data_page_host != NULL
+                && data_page_key == (addr >> MMU_PAGE_SHIFT)
+                && data_page_version == mmu_ver
+                && (data_page_allow & MMU_PERM_WRITE) != 0
+                && (addr & 7ULL) == 0)) {
+            memcpy(data_page_host + (addr & MMU_PAGE_MASK), &val, sizeof(val));
+            if (CPU_UNLIKELY(cpu->jit_ops != NULL && cpu->jit_ops->notify_write != NULL)) {
+                cpu->jit_ops->notify_write(cpu, addr, 8ULL);
+            }
+            goto fetch_next;
+        }
+        regs[NIP] = next_nip;
+        if (CPU_UNLIKELY(!cpu_write_u64(cpu, addr, val) || cpu->mmu.region_version != exec_page_ver)) {
+            exec_page_host = NULL;
+            decoded_page = NULL;
+        }
+        pc = regs[NIP];
+        mmu_ver = mmu->region_version;
+        data_page_key = cpu->data_page_key;
+        data_page_host = cpu->data_page_host;
+        data_page_version = cpu->data_page_version;
+        data_page_allow = cpu->data_page_allow;
+        goto fetch_next;
+    }
     op_astr(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
+    mmu_ver = mmu->region_version;
+    data_page_key = cpu->data_page_key;
+    data_page_host = cpu->data_page_host;
+    data_page_version = cpu->data_page_version;
+    data_page_allow = cpu->data_page_allow;
+    if (cpu->is_fault) {
+        exec_page_host = NULL;
+        decoded_page = NULL;
+    }
     goto fetch_next;
+
+handle_strai:
+    if (CPU_LIKELY(decoded != NULL)) {
+        if (CPU_UNLIKELY((decoded->op_flags & DECODED_FLAG_IMM_VALID) == 0
+                || (decoded->rd_tag >> 4) != 0)) {
+            regs[NIP] = next_nip;
+            cpu_raise_exception(cpu, CPU_VECTOR_ILLEGAL_INSTRUCTION, 0);
+            pc = regs[NIP];
+            exec_page_host = NULL;
+            decoded_page = NULL;
+            goto fetch_next;
+        }
+        uint64_t addr = regs[decoded->rd_tag & 0x0FU];
+        uint64_t val = decoded->imm_val;
+        if (CPU_LIKELY(data_page_host != NULL
+                && data_page_key == (addr >> MMU_PAGE_SHIFT)
+                && data_page_version == mmu_ver
+                && (data_page_allow & MMU_PERM_WRITE) != 0
+                && (addr & 7ULL) == 0)) {
+            memcpy(data_page_host + (addr & MMU_PAGE_MASK), &val, sizeof(val));
+            if (CPU_UNLIKELY(cpu->jit_ops != NULL && cpu->jit_ops->notify_write != NULL)) {
+                cpu->jit_ops->notify_write(cpu, addr, 8ULL);
+            }
+            goto fetch_next;
+        }
+        regs[NIP] = next_nip;
+        if (CPU_UNLIKELY(!cpu_write_u64(cpu, addr, val) || cpu->mmu.region_version != exec_page_ver)) {
+            exec_page_host = NULL;
+            decoded_page = NULL;
+        }
+        pc = regs[NIP];
+        mmu_ver = mmu->region_version;
+        data_page_key = cpu->data_page_key;
+        data_page_host = cpu->data_page_host;
+        data_page_version = cpu->data_page_version;
+        data_page_allow = cpu->data_page_allow;
+        goto fetch_next;
+    }
+    op_strai(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
+    mmu_ver = mmu->region_version;
+    data_page_key = cpu->data_page_key;
+    data_page_host = cpu->data_page_host;
+    data_page_version = cpu->data_page_version;
+    data_page_allow = cpu->data_page_allow;
+    if (cpu->is_fault) {
+        exec_page_host = NULL;
+        decoded_page = NULL;
+    }
+    goto fetch_next;
+
+handle_stra:
+    if (CPU_LIKELY(decoded != NULL)) {
+        uint64_t src_addr = regs[decoded->regs_pair & 0x0FU];
+        uint64_t val = 0;
+        if (CPU_LIKELY(data_page_host != NULL
+                && data_page_key == (src_addr >> MMU_PAGE_SHIFT)
+                && data_page_version == mmu_ver
+                && (data_page_allow & MMU_PERM_READ) != 0
+                && (src_addr & 7ULL) == 0)) {
+            memcpy(&val, data_page_host + (src_addr & MMU_PAGE_MASK), sizeof(val));
+        } else {
+            regs[NIP] = next_nip;
+            if (!cpu_read_u64(cpu, src_addr, &val)) {
+                pc = regs[NIP];
+                exec_page_host = NULL;
+                decoded_page = NULL;
+                mmu_ver = mmu->region_version;
+                data_page_key = cpu->data_page_key;
+                data_page_host = cpu->data_page_host;
+                data_page_version = cpu->data_page_version;
+                data_page_allow = cpu->data_page_allow;
+                goto fetch_next;
+            }
+            pc = regs[NIP];
+            mmu_ver = mmu->region_version;
+            data_page_key = cpu->data_page_key;
+            data_page_host = cpu->data_page_host;
+            data_page_version = cpu->data_page_version;
+            data_page_allow = cpu->data_page_allow;
+        }
+        uint64_t dst_addr = regs[decoded->rd_tag & 0x0FU];
+        if (CPU_LIKELY(data_page_host != NULL
+                && data_page_key == (dst_addr >> MMU_PAGE_SHIFT)
+                && data_page_version == mmu_ver
+                && (data_page_allow & MMU_PERM_WRITE) != 0
+                && (dst_addr & 7ULL) == 0)) {
+            memcpy(data_page_host + (dst_addr & MMU_PAGE_MASK), &val, sizeof(val));
+            if (CPU_UNLIKELY(cpu->jit_ops != NULL && cpu->jit_ops->notify_write != NULL)) {
+                cpu->jit_ops->notify_write(cpu, dst_addr, 8ULL);
+            }
+            goto fetch_next;
+        }
+        regs[NIP] = next_nip;
+        if (CPU_UNLIKELY(!cpu_write_u64(cpu, dst_addr, val) || cpu->mmu.region_version != exec_page_ver)) {
+            exec_page_host = NULL;
+            decoded_page = NULL;
+        }
+        pc = regs[NIP];
+        mmu_ver = mmu->region_version;
+        data_page_key = cpu->data_page_key;
+        data_page_host = cpu->data_page_host;
+        data_page_version = cpu->data_page_version;
+        data_page_allow = cpu->data_page_allow;
+        goto fetch_next;
+    }
+    op_stra(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
+    mmu_ver = mmu->region_version;
+    data_page_key = cpu->data_page_key;
+    data_page_host = cpu->data_page_host;
+    data_page_version = cpu->data_page_version;
+    data_page_allow = cpu->data_page_allow;
+    if (cpu->is_fault) {
+        exec_page_host = NULL;
+        decoded_page = NULL;
+    }
+    goto fetch_next;
+
+handle_copy:
+    if (CPU_LIKELY(decoded != NULL)) {
+        uint64_t val = regs[decoded->regs_pair & 0x0FU];
+        uint8_t rd = decoded->rd_tag & 0x0FU;
+        regs[rd] = val;
+        if (CPU_UNLIKELY(rd == NIP)) {
+            pc = val;
+        }
+        goto fetch_next;
+    }
+    op_copy(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
+    goto fetch_next;
+
+handle_jmp:
+    if (CPU_LIKELY(decoded != NULL)) {
+        uint16_t f = decoded->op_flags;
+        if (CPU_LIKELY((f & DECODED_FLAG_JUMP_VALID) != 0)) {
+            if ((f & DECODED_FLAG_JUMP_REG) != 0) {
+                pc = regs[decoded->rd_tag & 0x0FU];
+            } else if ((f & DECODED_FLAG_JUMP_BACK) != 0) {
+                pc = next_nip - decoded->imm_val;
+            } else {
+                pc = next_nip + decoded->imm_val;
+            }
+            regs[NIP] = pc;
+        } else {
+            regs[NIP] = next_nip;
+            cpu_raise_exception(cpu, CPU_VECTOR_ILLEGAL_INSTRUCTION, 0);
+            pc = regs[NIP];
+            exec_page_host = NULL;
+            decoded_page = NULL;
+        }
+        goto fetch_next;
+    }
+    op_jmp(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
+    goto fetch_next;
+
+handle_jz:
+    if (CPU_LIKELY(decoded != NULL)) {
+        if (regs[decoded->regs_pair & 0x0FU] == 0) {
+            uint16_t f = decoded->op_flags;
+            if (CPU_LIKELY((f & DECODED_FLAG_JUMP_VALID) != 0)) {
+                if ((f & DECODED_FLAG_JUMP_REG) != 0) {
+                    pc = regs[decoded->rd_tag & 0x0FU];
+                } else if ((f & DECODED_FLAG_JUMP_BACK) != 0) {
+                    pc = next_nip - decoded->imm_val;
+                } else {
+                    pc = next_nip + decoded->imm_val;
+                }
+                regs[NIP] = pc;
+            } else {
+                regs[NIP] = next_nip;
+                cpu_raise_exception(cpu, CPU_VECTOR_ILLEGAL_INSTRUCTION, 0);
+                pc = regs[NIP];
+                exec_page_host = NULL;
+                decoded_page = NULL;
+            }
+        }
+        goto fetch_next;
+    }
+    op_jz(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
+    goto fetch_next;
+
+handle_jnz:
+    if (CPU_LIKELY(decoded != NULL)) {
+        if (regs[decoded->regs_pair & 0x0FU] != 0) {
+            uint16_t f = decoded->op_flags;
+            if (CPU_LIKELY((f & DECODED_FLAG_JUMP_VALID) != 0)) {
+                if ((f & DECODED_FLAG_JUMP_REG) != 0) {
+                    pc = regs[decoded->rd_tag & 0x0FU];
+                } else if ((f & DECODED_FLAG_JUMP_BACK) != 0) {
+                    pc = next_nip - decoded->imm_val;
+                } else {
+                    pc = next_nip + decoded->imm_val;
+                }
+                regs[NIP] = pc;
+            } else {
+                regs[NIP] = next_nip;
+                cpu_raise_exception(cpu, CPU_VECTOR_ILLEGAL_INSTRUCTION, 0);
+                pc = regs[NIP];
+                exec_page_host = NULL;
+                decoded_page = NULL;
+            }
+        }
+        goto fetch_next;
+    }
+    op_jnz(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
+    goto fetch_next;
+
 handle_sadd:
+    if (CPU_LIKELY(decoded != NULL)) {
+        uint16_t f = decoded->op_flags;
+        uint8_t rp = decoded->regs_pair;
+        uint64_t res;
+        if (CPU_LIKELY((f & DECODED_FLAG_ALU_REG) != 0)) {
+            res = regs[rp & 0x0FU] + regs[rp >> 4];
+        } else if ((f & DECODED_FLAG_IMM_S2) != 0) {
+            res = regs[rp & 0x0FU] + decoded->imm_val;
+        } else if ((f & DECODED_FLAG_ALU_IMM_S1) != 0) {
+            res = decoded->imm_val + regs[rp >> 4];
+        } else {
+            regs[NIP] = next_nip;
+            cpu_raise_exception(cpu, CPU_VECTOR_ILLEGAL_INSTRUCTION, 0);
+            pc = regs[NIP];
+            exec_page_host = NULL;
+            decoded_page = NULL;
+            goto fetch_next;
+        }
+        uint8_t rd = decoded->rd_tag & 0x0FU;
+        regs[rd] = res;
+        if (CPU_UNLIKELY(rd == NIP)) {
+            pc = res;
+        }
+        goto fetch_next;
+    }
     op_sadd(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
     goto fetch_next;
+
 handle_ssub:
+    if (CPU_LIKELY(decoded != NULL)) {
+        uint16_t f = decoded->op_flags;
+        uint8_t rp = decoded->regs_pair;
+        uint64_t res;
+        if (CPU_LIKELY((f & DECODED_FLAG_ALU_REG) != 0)) {
+            res = regs[rp & 0x0FU] - regs[rp >> 4];
+        } else if ((f & DECODED_FLAG_IMM_S2) != 0) {
+            res = regs[rp & 0x0FU] - decoded->imm_val;
+        } else if ((f & DECODED_FLAG_ALU_IMM_S1) != 0) {
+            res = decoded->imm_val - regs[rp >> 4];
+        } else {
+            regs[NIP] = next_nip;
+            cpu_raise_exception(cpu, CPU_VECTOR_ILLEGAL_INSTRUCTION, 0);
+            pc = regs[NIP];
+            exec_page_host = NULL;
+            decoded_page = NULL;
+            goto fetch_next;
+        }
+        uint8_t rd = decoded->rd_tag & 0x0FU;
+        regs[rd] = res;
+        if (CPU_UNLIKELY(rd == NIP)) {
+            pc = res;
+        }
+        goto fetch_next;
+    }
     op_ssub(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
     goto fetch_next;
+
 handle_nandt:
+    if (CPU_LIKELY(decoded != NULL)) {
+        uint16_t f = decoded->op_flags;
+        uint8_t rp = decoded->regs_pair;
+        uint64_t res;
+        if (CPU_LIKELY((f & DECODED_FLAG_ALU_REG) != 0)) {
+            res = ~(regs[rp & 0x0FU] & regs[rp >> 4]);
+        } else if ((f & DECODED_FLAG_IMM_S2) != 0) {
+            res = ~(regs[rp & 0x0FU] & decoded->imm_val);
+        } else if ((f & DECODED_FLAG_ALU_IMM_S1) != 0) {
+            res = ~(decoded->imm_val & regs[rp >> 4]);
+        } else {
+            regs[NIP] = next_nip;
+            cpu_raise_exception(cpu, CPU_VECTOR_ILLEGAL_INSTRUCTION, 0);
+            pc = regs[NIP];
+            exec_page_host = NULL;
+            decoded_page = NULL;
+            goto fetch_next;
+        }
+        uint8_t rd = decoded->rd_tag & 0x0FU;
+        regs[rd] = res;
+        if (CPU_UNLIKELY(rd == NIP)) {
+            pc = res;
+        }
+        goto fetch_next;
+    }
     op_nandt(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
     goto fetch_next;
+
 handle_lgr:
+    if (CPU_LIKELY(decoded != NULL)) {
+        uint16_t f = decoded->op_flags;
+        uint8_t rp = decoded->regs_pair;
+        uint64_t res;
+        if (CPU_LIKELY((f & DECODED_FLAG_ALU_REG) != 0)) {
+            res = regs[rp & 0x0FU] > regs[rp >> 4] ? 1ULL : 0ULL;
+        } else if ((f & DECODED_FLAG_IMM_S2) != 0) {
+            res = regs[rp & 0x0FU] > decoded->imm_val ? 1ULL : 0ULL;
+        } else if ((f & DECODED_FLAG_ALU_IMM_S1) != 0) {
+            res = decoded->imm_val > regs[rp >> 4] ? 1ULL : 0ULL;
+        } else {
+            regs[NIP] = next_nip;
+            cpu_raise_exception(cpu, CPU_VECTOR_ILLEGAL_INSTRUCTION, 0);
+            pc = regs[NIP];
+            exec_page_host = NULL;
+            decoded_page = NULL;
+            goto fetch_next;
+        }
+        uint8_t rd = decoded->rd_tag & 0x0FU;
+        regs[rd] = res;
+        if (CPU_UNLIKELY(rd == NIP)) {
+            pc = res;
+        }
+        goto fetch_next;
+    }
     op_lgr(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
     goto fetch_next;
+
 handle_lsft:
+    if (CPU_LIKELY(decoded != NULL)) {
+        uint16_t f = decoded->op_flags;
+        uint8_t rp = decoded->regs_pair;
+        uint64_t amount, value;
+        if (CPU_LIKELY((f & DECODED_FLAG_ALU_REG) != 0)) {
+            amount = regs[rp & 0x0FU];
+            value = regs[rp >> 4];
+        } else if ((f & DECODED_FLAG_ALU_IMM_S1) != 0) {
+            amount = decoded->imm_val;
+            value = regs[rp >> 4];
+        } else {
+            regs[NIP] = next_nip;
+            cpu_raise_exception(cpu, CPU_VECTOR_ILLEGAL_INSTRUCTION, 0);
+            pc = regs[NIP];
+            exec_page_host = NULL;
+            decoded_page = NULL;
+            goto fetch_next;
+        }
+        uint64_t res = amount >= 64ULL ? 0ULL : (value << amount);
+        uint8_t rd = decoded->rd_tag & 0x0FU;
+        regs[rd] = res;
+        if (CPU_UNLIKELY(rd == NIP)) {
+            pc = res;
+        }
+        goto fetch_next;
+    }
     op_lsft(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
     goto fetch_next;
+
 handle_lrsft:
+    if (CPU_LIKELY(decoded != NULL)) {
+        uint16_t f = decoded->op_flags;
+        uint8_t rp = decoded->regs_pair;
+        uint64_t amount, value;
+        if (CPU_LIKELY((f & DECODED_FLAG_ALU_REG) != 0)) {
+            amount = regs[rp & 0x0FU];
+            value = regs[rp >> 4];
+        } else if ((f & DECODED_FLAG_ALU_IMM_S1) != 0) {
+            amount = decoded->imm_val;
+            value = regs[rp >> 4];
+        } else {
+            regs[NIP] = next_nip;
+            cpu_raise_exception(cpu, CPU_VECTOR_ILLEGAL_INSTRUCTION, 0);
+            pc = regs[NIP];
+            exec_page_host = NULL;
+            decoded_page = NULL;
+            goto fetch_next;
+        }
+        uint64_t res = amount >= 64ULL ? 0ULL : (value >> amount);
+        uint8_t rd = decoded->rd_tag & 0x0FU;
+        regs[rd] = res;
+        if (CPU_UNLIKELY(rd == NIP)) {
+            pc = res;
+        }
+        goto fetch_next;
+    }
     op_lrsft(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
     goto fetch_next;
+
 handle_trap:
+    regs[NIP] = next_nip;
     op_trap(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
+    exec_page_host = NULL;
+    decoded_page = NULL;
     goto fetch_next;
+
 handle_csr:
+    regs[NIP] = next_nip;
     op_csr(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
+    mmu_ver = mmu->region_version;
+    exec_page_host = NULL;
+    decoded_page = NULL;
+    data_page_key = cpu->data_page_key;
+    data_page_host = cpu->data_page_host;
+    data_page_version = cpu->data_page_version;
+    data_page_allow = cpu->data_page_allow;
     goto fetch_next;
+
 handle_eret:
+    regs[NIP] = next_nip;
     op_eret(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
+    mmu_ver = mmu->region_version;
+    exec_page_host = NULL;
+    decoded_page = NULL;
     goto fetch_next;
+
 handle_invalid:
+    regs[NIP] = next_nip;
     op_invalid(cpu, address, instruction, next_nip);
+    pc = regs[NIP];
+    exec_page_host = NULL;
+    decoded_page = NULL;
     goto fetch_next;
 }
 #if defined(__clang__)

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./nic_nat_test_support.h"
 
 int nic_nat_test_failures = 0;
@@ -41,8 +43,8 @@ static void test_nat_validation_and_conflicts(void) {
     SOCKET occupied = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     struct sockaddr_in bind_address = nat_sockaddr(0, 0);
     bool bound = occupied != INVALID_SOCKET
-        && bind(occupied, (const struct sockaddr *)&bind_address, (int)sizeof(bind_address)) == 0;
-    int address_length = (int)sizeof(bind_address);
+        && bind(occupied, (const struct sockaddr *)&bind_address, (host_socklen_t)sizeof(bind_address)) == 0;
+    host_socklen_t address_length = (host_socklen_t)sizeof(bind_address);
     if (bound) {
         getsockname(occupied, (struct sockaddr *)&bind_address, &address_length);
     }
@@ -63,9 +65,9 @@ static void test_nat_validation_and_conflicts(void) {
 
     SOCKET tcp_occupied = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     bound = tcp_occupied != INVALID_SOCKET
-        && bind(tcp_occupied, (const struct sockaddr *)&bind_address, (int)sizeof(bind_address)) == 0
+        && bind(tcp_occupied, (const struct sockaddr *)&bind_address, (host_socklen_t)sizeof(bind_address)) == 0
         && listen(tcp_occupied, 1) == 0;
-    address_length = (int)sizeof(bind_address);
+    address_length = (host_socklen_t)sizeof(bind_address);
     if (bound) {
         getsockname(tcp_occupied, (struct sockaddr *)&bind_address, &address_length);
     }
@@ -274,8 +276,8 @@ static void test_nat_dns_and_udp(void) {
     SOCKET dns_socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     struct sockaddr_in dns_address = nat_sockaddr(NAT_LOOPBACK_IP, 0);
     bool dns_ready = dns_socket != INVALID_SOCKET
-        && bind(dns_socket, (const struct sockaddr *)&dns_address, (int)sizeof(dns_address)) == 0;
-    int address_length = (int)sizeof(dns_address);
+        && bind(dns_socket, (const struct sockaddr *)&dns_address, (host_socklen_t)sizeof(dns_address)) == 0;
+    host_socklen_t address_length = (host_socklen_t)sizeof(dns_address);
     if (dns_ready) {
         getsockname(dns_socket, (struct sockaddr *)&dns_address, &address_length);
         dns_port = nat_sockaddr_port(&dns_address);
@@ -283,8 +285,8 @@ static void test_nat_dns_and_udp(void) {
     SOCKET echo_socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     struct sockaddr_in echo_address = nat_sockaddr(NAT_LOOPBACK_IP, 0);
     bool echo_ready = echo_socket != INVALID_SOCKET
-        && bind(echo_socket, (const struct sockaddr *)&echo_address, (int)sizeof(echo_address)) == 0;
-    address_length = (int)sizeof(echo_address);
+        && bind(echo_socket, (const struct sockaddr *)&echo_address, (host_socklen_t)sizeof(echo_address)) == 0;
+    address_length = (host_socklen_t)sizeof(echo_address);
     if (echo_ready) {
         getsockname(echo_socket, (struct sockaddr *)&echo_address, &address_length);
     }
@@ -314,12 +316,11 @@ static void test_nat_dns_and_udp(void) {
         frame, NAT_GATEWAY_MAC, NAT_GUEST_IP, 53000, NAT_GATEWAY_IP, 53, query, sizeof(query)
     );
     send_guest_frame(&state, frame, length);
-    DWORD timeout_ms = 2000;
-    setsockopt(dns_socket, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout_ms, sizeof(timeout_ms));
+    host_net_set_recv_timeout_ms(dns_socket, 2000);
     uint8_t stub_buffer[256];
     struct sockaddr_in stub_peer;
-    int stub_peer_length = (int)sizeof(stub_peer);
-    int received = recvfrom(
+    host_socklen_t stub_peer_length = (host_socklen_t)sizeof(stub_peer);
+    int received = (int)recvfrom(
         dns_socket, (char *)stub_buffer, (int)sizeof(stub_buffer), 0,
         (struct sockaddr *)&stub_peer, &stub_peer_length
     );
@@ -329,7 +330,7 @@ static void test_nat_dns_and_udp(void) {
         stub_buffer[2] |= 0x80;
         sendto(
             dns_socket, (const char *)stub_buffer, (int)sizeof(query), 0,
-            (const struct sockaddr *)&stub_peer, (int)sizeof(stub_peer)
+            (const struct sockaddr *)&stub_peer, (host_socklen_t)sizeof(stub_peer)
         );
     }
     bool got = wait_nat_frame(&state, frame, sizeof(frame), &frame_length, 1500);
@@ -351,10 +352,10 @@ static void test_nat_dns_and_udp(void) {
         ping_one, sizeof(ping_one)
     );
     send_guest_frame(&state, frame, length);
-    setsockopt(echo_socket, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout_ms, sizeof(timeout_ms));
+    host_net_set_recv_timeout_ms(echo_socket, 2000);
     struct sockaddr_in nat_peer;
-    int nat_peer_length = (int)sizeof(nat_peer);
-    received = recvfrom(
+    host_socklen_t nat_peer_length = (host_socklen_t)sizeof(nat_peer);
+    received = (int)recvfrom(
         echo_socket, (char *)stub_buffer, (int)sizeof(stub_buffer), 0,
         (struct sockaddr *)&nat_peer, &nat_peer_length
     );
@@ -363,7 +364,7 @@ static void test_nat_dns_and_udp(void) {
     if (echo_forwarded) {
         sendto(
             echo_socket, (const char *)pong_one, (int)sizeof(pong_one), 0,
-            (const struct sockaddr *)&nat_peer, (int)sizeof(nat_peer)
+            (const struct sockaddr *)&nat_peer, (host_socklen_t)sizeof(nat_peer)
         );
     }
     got = wait_nat_frame(&state, frame, sizeof(frame), &frame_length, 1500);
@@ -385,8 +386,8 @@ static void test_nat_dns_and_udp(void) {
     );
     send_guest_frame(&state, frame, length);
     struct sockaddr_in second_peer;
-    int second_peer_length = (int)sizeof(second_peer);
-    received = recvfrom(
+    host_socklen_t second_peer_length = (host_socklen_t)sizeof(second_peer);
+    received = (int)recvfrom(
         echo_socket, (char *)stub_buffer, (int)sizeof(stub_buffer), 0,
         (struct sockaddr *)&second_peer, &second_peer_length
     );
@@ -396,7 +397,7 @@ static void test_nat_dns_and_udp(void) {
     if (same_port) {
         sendto(
             echo_socket, (const char *)pong_two, (int)sizeof(pong_two), 0,
-            (const struct sockaddr *)&second_peer, (int)sizeof(second_peer)
+            (const struct sockaddr *)&second_peer, (host_socklen_t)sizeof(second_peer)
         );
     }
     got = wait_nat_frame(&state, frame, sizeof(frame), &frame_length, 1500);
@@ -410,8 +411,8 @@ static void test_nat_dns_and_udp(void) {
     SOCKET inbound_client = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     struct sockaddr_in client_address = nat_sockaddr(NAT_LOOPBACK_IP, 0);
     bool client_ready = inbound_client != INVALID_SOCKET
-        && bind(inbound_client, (const struct sockaddr *)&client_address, (int)sizeof(client_address)) == 0;
-    int client_length = (int)sizeof(client_address);
+        && bind(inbound_client, (const struct sockaddr *)&client_address, (host_socklen_t)sizeof(client_address)) == 0;
+    host_socklen_t client_length = (host_socklen_t)sizeof(client_address);
     if (client_ready) {
         getsockname(inbound_client, (struct sockaddr *)&client_address, &client_length);
     }
@@ -420,7 +421,7 @@ static void test_nat_dns_and_udp(void) {
     const uint8_t inbound_data[8] = { 'i', 'n', 'b', 'o', 'u', 'n', 'd', '!' };
     sendto(
         inbound_client, (const char *)inbound_data, (int)sizeof(inbound_data), 0,
-        (const struct sockaddr *)&listener_address, (int)sizeof(listener_address)
+        (const struct sockaddr *)&listener_address, (host_socklen_t)sizeof(listener_address)
     );
     got = wait_nat_frame(&state, frame, sizeof(frame), &frame_length, 1500);
     bool inbound_udp = got && parse_eth_no_fcs(frame, frame_length, &ethernet)
@@ -437,10 +438,10 @@ static void test_nat_dns_and_udp(void) {
         reply_data, sizeof(reply_data)
     );
     send_guest_frame(&state, frame, length);
-    setsockopt(inbound_client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout_ms, sizeof(timeout_ms));
+    host_net_set_recv_timeout_ms(inbound_client, 2000);
     struct sockaddr_in reply_from;
-    int reply_length = (int)sizeof(reply_from);
-    received = recvfrom(
+    host_socklen_t reply_length = (host_socklen_t)sizeof(reply_from);
+    received = (int)recvfrom(
         inbound_client, (char *)stub_buffer, (int)sizeof(stub_buffer), 0,
         (struct sockaddr *)&reply_from, &reply_length
     );
@@ -459,9 +460,8 @@ static void test_nat_dns_and_udp(void) {
 
 
 int main(void) {
-    WSADATA data;
-    if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
-        fprintf(stderr, "nic_nat_test: winsock init failed\n");
+    if (!host_net_startup()) {
+        fprintf(stderr, "nic_nat_test: socket init failed\n");
         return 1;
     }
     test_nat_validation_and_conflicts();
@@ -469,7 +469,7 @@ int main(void) {
     test_nat_arp_dhcp_icmp();
     test_nat_dns_and_udp();
     nic_nat_run_tcp_test();
-    WSACleanup();
+    host_net_cleanup();
     if (nic_nat_test_failures != 0) {
         fprintf(stderr, "nic_nat_test: %d failure(s)\n", nic_nat_test_failures);
         return 1;

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #ifndef NIC_NAT_TEST_SUPPORT_H
 #define NIC_NAT_TEST_SUPPORT_H
 
@@ -46,8 +48,8 @@ static inline uint16_t find_free_port(int socket_type) {
     }
     struct sockaddr_in address = nat_sockaddr(0, 0);
     uint16_t port = 0;
-    if (bind(handle, (const struct sockaddr *)&address, sizeof(address)) == 0) {
-        int length = (int)sizeof(address);
+    if (bind(handle, (const struct sockaddr *)&address, (host_socklen_t)sizeof(address)) == 0) {
+        host_socklen_t length = (host_socklen_t)sizeof(address);
         if (getsockname(handle, (struct sockaddr *)&address, &length) == 0) {
             port = nat_sockaddr_port(&address);
         }
@@ -96,7 +98,7 @@ static inline bool wait_nat_frame(
     size_t *frame_length,
     int timeout_ms
 ) {
-    uint64_t deadline = GetTickCount64() + (uint64_t)timeout_ms;
+    uint64_t deadline = nat_now_ms() + (uint64_t)timeout_ms;
     for (;;) {
         uint64_t head = 0;
         nic_queue_read(&state->fixture, NIC_QUEUE_MMIO_OFFSET_RX_HEAD, &head);
@@ -121,10 +123,10 @@ static inline bool wait_nat_frame(
             repost_one_rx(state);
             return true;
         }
-        if (GetTickCount64() >= deadline) {
+        if (nat_now_ms() >= deadline) {
             return false;
         }
-        Sleep(1);
+        host_sleep_ms(1);
     }
 }
 
@@ -287,10 +289,11 @@ static inline size_t build_dhcp_payload(
     dhcp[1] = 1;
     dhcp[2] = 6;
     nic_write_be32(dhcp + 4, 0x11223344U);
-    memcpy(dhcp + 28, &(uint8_t[6]){
+    uint8_t client_mac[6] = {
         (uint8_t)(TEST_NIC_MAC >> 40), (uint8_t)(TEST_NIC_MAC >> 32), (uint8_t)(TEST_NIC_MAC >> 24),
         (uint8_t)(TEST_NIC_MAC >> 16), (uint8_t)(TEST_NIC_MAC >> 8), (uint8_t)TEST_NIC_MAC
-    }, 6);
+    };
+    memcpy(dhcp + 28, client_mac, sizeof(client_mac));
     dhcp[236] = 99;
     dhcp[237] = 130;
     dhcp[238] = 83;

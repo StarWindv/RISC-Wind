@@ -2,7 +2,17 @@
 
 ## 构建模拟器、汇编器与宿主工具
 
-需要 CMake 4.4+、Clang 或 GCC; Windows 上可使用 MinGW Makefiles. 确保 `clang` 和 `mingw32-make` 在 `PATH` 中:
+需要 CMake 4.4+、Clang 或 GCC，支持 Windows 与 macOS/Linux：
+
+- **macOS / Linux**（需 `clang`/`gcc` 与 `ninja` 或 `make`）：
+
+```bash
+cmake -S . -B build -G Ninja
+cmake --build build -j 4
+ctest --test-dir build --output-on-failure
+```
+
+- **Windows**（可使用 MinGW Makefiles 或 Ninja，确保 `clang` 和 `mingw32-make` 在 `PATH` 中）：
 
 ```powershell
 cmake -S . -B build -G "MinGW Makefiles"
@@ -18,20 +28,20 @@ ctest --test-dir build --output-on-failure
 - `LLVM_RESOURCE_DIR`: clang 的 `-resource-dir`;
 - `LLVM_C_INCLUDE_DIR` / `LLVM_C_LIBRARY` / `LLVM_C_DLL`: 旧 `windllc` 使用的 LLVM 18 C API;
 - `WIND_CLANG`: 编译器集成测试使用的 clang;
-- `WIND_LLVM_WINDLLC`: 新 LLVM 后端可执行文件路径, 默认指向 `Compiler/llvm/build/windllc-llvm.exe`;
+- `WIND_LLVM_WINDLLC`: 新 LLVM 后端可执行文件路径, 默认指向 `Compiler/llvm/build/windllc-llvm` (Windows 下为 `.exe`);
 - `WIND_ENABLE_JIT`: 可选开启 x86-64 copy-patch JIT (默认 OFF, 仅 Windows x86-64 主机; 见 [JIT](../toolchain/jit.md)).
 
-主要构建产物位于 `build/`:
+主要构建产物位于 `build/` (Windows 下带 `.exe` 后缀):
 
 ```text
-build/windasm.exe          WindAssembly 汇编器
-build/windld.exe           链接器
-build/emulator.exe         CPU 模拟器
-build/windllc.exe          旧版栈机式 C 后端 (找到 LLVM C API 时构建)
-build/wdos_mkimage.exe     wdos 镜像/SSD 打包工具
-build/wdos_put.exe         向 wdos ext2 卷写入文件
-build/wdos_get.exe         从 wdos ext2 卷提取文件
-build/wdos_resize.exe      扩大 wdos ext2 卷
+build/windasm             WindAssembly 汇编器
+build/windld              链接器
+build/emulator            CPU 模拟器
+build/windllc             旧版栈机式 C 后端 (找到 LLVM C API 时构建)
+build/wdos_mkimage        wdos 镜像/SSD 打包工具
+build/wdos_put            向 wdos ext2 卷写入文件
+build/wdos_get            从 wdos ext2 卷提取文件
+build/wdos_resize         扩大 wdos ext2 卷
 ```
 
 ## 构建 LLVM 18 后端

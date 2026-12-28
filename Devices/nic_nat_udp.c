@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./nic_nat_internal.h"
 
 #include <string.h>
@@ -82,21 +84,21 @@ bool nat_open_udp_listener(
         SOCKET socket_handle = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         if (socket_handle == INVALID_SOCKET) {
             if (last_error != NULL) {
-                *last_error = WSAGetLastError();
+                *last_error = host_net_last_error();
             }
             return false;
         }
         struct sockaddr_in address = nat_sockaddr(0, mapping->host_port);
         if (bind(socket_handle, (const struct sockaddr *)&address, sizeof(address)) != 0) {
             if (last_error != NULL) {
-                *last_error = WSAGetLastError();
+                *last_error = host_net_last_error();
             }
             closesocket(socket_handle);
             return false;
         }
         if (!nat_set_nonblocking(socket_handle)) {
             if (last_error != NULL) {
-                *last_error = WSAGetLastError();
+                *last_error = host_net_last_error();
             }
             closesocket(socket_handle);
             return false;
@@ -230,7 +232,7 @@ void nat_process_udp_sockets(NatContext_t *context, fd_set *read_set) {
         }
         for (;;) {
             struct sockaddr_in peer;
-            int peer_length = (int)sizeof(peer);
+            host_socklen_t peer_length = (host_socklen_t)sizeof(peer);
             int received = recvfrom(
                 listener->socket,
                 (char *)buffer,
@@ -290,8 +292,8 @@ void nat_process_udp_sockets(NatContext_t *context, fd_set *read_set) {
             int received = recv(flow->socket, (char *)buffer, (int)sizeof(buffer), 0);
             if (received <= 0) {
                 if (received < 0) {
-                    int error = WSAGetLastError();
-                    if (error != WSAEWOULDBLOCK && error != WSAEINTR) {
+                    int error = host_net_last_error();
+                    if (!host_net_error_is_wouldblock(error)) {
                         nat_close_udp_flow(flow);
                     }
                 }

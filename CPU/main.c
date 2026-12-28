@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./boot.h"
 #include "./cpu.h"
 #include "./mmu_io.h"
@@ -59,11 +61,11 @@ static bool keyboard_host_event(void *context, const HostKeyEvent_t *event) {
 }
 
 static void interrupt_notify(void *context) {
-    SetEvent((HANDLE)context);
+    host_event_signal((host_event_t *)context);
 }
 
 static void print_usage(const char *program) {
-    fprintf(stderr, "usage: %s <config.bin> [--disk <ssd.img>] [--max-steps <n>]\n", program);
+    fprintf(stderr, "usage: %s <config.bin> [--disk <ssd.img>] [--max-steps <n>] [--stats]\n", program);
 }
 
 static void emulator_report(Terminal_t *terminal, const char *format, ...) {
@@ -154,6 +156,7 @@ int main(int argc, char **argv) {
     const char *config_path = NULL;
     const char *disk_path = NULL;
     uint64_t max_steps = 0;
+    bool print_stats = false;
     for (int index = 1; index < argc; index++) {
         if (strcmp(argv[index], "--disk") == 0 && index + 1 < argc) {
             disk_path = argv[++index];
@@ -164,6 +167,8 @@ int main(int argc, char **argv) {
                 print_usage(argv[0]);
                 return 1;
             }
+        } else if (strcmp(argv[index], "--stats") == 0) {
+            print_stats = true;
         } else if (argv[index][0] != '-' && config_path == NULL) {
             config_path = argv[index];
         } else {
@@ -210,7 +215,8 @@ int main(int argc, char **argv) {
     bool keyboard_initialized = false;
     bool host_keyboard_started = false;
     SSD_t *ssd = NULL;
-    HANDLE interrupt_event = NULL;
+    host_event_t interrupt_event;
+    bool interrupt_event_initialized = false;
     struct DiskBridge bridge;
     bridge.ssd = NULL;
     int exit_code = 1;
@@ -242,12 +248,12 @@ int main(int argc, char **argv) {
         fprintf(stderr, "emulator: failed to initialize devices\n");
         goto cleanup;
     }
-    interrupt_event = CreateEventW(NULL, FALSE, FALSE, NULL);
-    if (interrupt_event == NULL) {
+    if (!host_event_create(&interrupt_event, false)) {
         fprintf(stderr, "emulator: failed to create interrupt event\n");
         goto cleanup;
     }
-    intc_set_notify(&interrupt_controller, interrupt_notify, interrupt_event);
+    interrupt_event_initialized = true;
+    intc_set_notify(&interrupt_controller, interrupt_notify, &interrupt_event);
     if (!keyboard_controller_init(&keyboard_controller, loader.config.keyboard_firmware_path)) {
         fprintf(stderr, "emulator: failed to initialize keyboard controller\n");
         goto cleanup;
@@ -327,9 +333,11 @@ int main(int argc, char **argv) {
     uint64_t steps = 0;
     uint64_t next_keyboard_step = KEYBOARD_MCU_STEP_INTERVAL;
     bool has_keyboard_firmware = keyboard_controller_has_firmware(&keyboard_controller);
+    uint64_t run_start_ns = print_stats ? host_monotonic_ns_now() : 0;
     while (!cpu->is_halt) {
         if (cpu->is_waiting) {
             if (cpu_has_pending_interrupt(cpu)) {
+                host_event_consume(&interrupt_event);
                 cpu->is_waiting = false;
                 continue;
             }
@@ -344,25 +352,65 @@ int main(int argc, char **argv) {
                 }
             }
             if (cpu_has_pending_interrupt(cpu)) {
+                host_event_consume(&interrupt_event);
                 cpu->is_waiting = false;
                 continue;
             }
+#ifdef _WIN32
             HANDLE wait_handles[2];
             DWORD wait_count = 0;
             if (host_keyboard_started) {
-                HANDLE activity_event = host_keyboard_activity_event(&host_keyboard);
-                if (activity_event != NULL) {
-                    wait_handles[wait_count++] = activity_event;
+                const host_event_t *activity_event = host_keyboard_activity_event(&host_keyboard);
+                if (activity_event != NULL && *activity_event != NULL) {
+                    wait_handles[wait_count++] = *activity_event;
                 }
             }
-            if (interrupt_event != NULL) {
+            if (interrupt_event_initialized && interrupt_event != NULL) {
                 wait_handles[wait_count++] = interrupt_event;
             }
             if (wait_count > 0) {
                 WaitForMultipleObjects(wait_count, wait_handles, FALSE, INFINITE);
             } else {
-                Sleep(1);
+                host_sleep_ms(1);
             }
+#else
+            host_event_consume(&interrupt_event);
+            if (cpu_has_pending_interrupt(cpu)) {
+                cpu->is_waiting = false;
+                continue;
+            }
+            struct pollfd pfds[2];
+            host_event_t *event_ptrs[2];
+            nfds_t wait_count = 0;
+            if (host_keyboard_started) {
+                const host_event_t *activity_event = host_keyboard_activity_event(&host_keyboard);
+                if (activity_event != NULL && activity_event->read_fd >= 0) {
+                    pfds[wait_count].fd = activity_event->read_fd;
+                    pfds[wait_count].events = POLLIN;
+                    pfds[wait_count].revents = 0;
+                    event_ptrs[wait_count] = (host_event_t *)activity_event;
+                    wait_count++;
+                }
+            }
+            if (interrupt_event_initialized && interrupt_event.read_fd >= 0) {
+                pfds[wait_count].fd = interrupt_event.read_fd;
+                pfds[wait_count].events = POLLIN;
+                pfds[wait_count].revents = 0;
+                event_ptrs[wait_count] = &interrupt_event;
+                wait_count++;
+            }
+            if (wait_count > 0) {
+                if (poll(pfds, wait_count, -1) > 0) {
+                    for (nfds_t index = 0; index < wait_count; index++) {
+                        if ((pfds[index].revents & POLLIN) != 0) {
+                            host_event_consume(event_ptrs[index]);
+                        }
+                    }
+                }
+            } else {
+                host_sleep_ms(1);
+            }
+#endif
             continue;
         }
         uint64_t keyboard_limit = 0;
@@ -398,6 +446,13 @@ int main(int argc, char **argv) {
         }
     }
     exit_code = cpu->is_fault ? 2 : 0;
+    if (print_stats) {
+        uint64_t elapsed_ns = host_monotonic_ns_now() - run_start_ns;
+        double elapsed_s = (double)elapsed_ns / 1000000000.0;
+        double mips = elapsed_ns > 0 ? ((double)steps / (double)elapsed_ns) * 1000.0 : 0.0;
+        fprintf(stderr, "[STATS] steps=%llu elapsed=%.4fs mips=%.2f\n",
+            (unsigned long long)steps, elapsed_s, mips);
+    }
 
 cleanup:
     if (host_keyboard_started) {
@@ -425,10 +480,10 @@ cleanup:
     if (clock_initialized) {
         clock_device_destroy(&clock_device);
     }
-    if (interrupt_event != NULL) {
+    if (interrupt_event_initialized) {
         intc_set_notify(&interrupt_controller, NULL, NULL);
-        CloseHandle(interrupt_event);
-        interrupt_event = NULL;
+        host_event_destroy(&interrupt_event);
+        interrupt_event_initialized = false;
     }
     cpu_destroy(cpu);
     free(cpu);

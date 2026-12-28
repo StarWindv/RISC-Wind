@@ -1,6 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./nic_nat_internal.h"
 
+#ifdef _WIN32
 #include <iphlpapi.h>
+#else
+#include <ctype.h>
+#endif
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -103,6 +110,7 @@ bool nat_dns_upstream_shadowed(const NicNatConfig_t *config) {
 
 static uint32_t nat_auto_host_dns(void) {
     uint32_t server = 0x08080808U;
+#ifdef _WIN32
     ULONG size = sizeof(FIXED_INFO);
     FIXED_INFO *info = (FIXED_INFO *)HeapAlloc(GetProcessHeap(), 0, size);
     if (info == NULL) {
@@ -124,6 +132,38 @@ static uint32_t nat_auto_host_dns(void) {
         }
     }
     HeapFree(GetProcessHeap(), 0, info);
+#else
+    FILE *resolv = fopen("/etc/resolv.conf", "r");
+    if (resolv != NULL) {
+        char line[256];
+        while (fgets(line, sizeof(line), resolv) != NULL) {
+            const char *cursor = line;
+            while (*cursor != '\0' && isspace((unsigned char)*cursor)) {
+                cursor++;
+            }
+            if (strncmp(cursor, "nameserver", 10) != 0 || !isspace((unsigned char)cursor[10])) {
+                continue;
+            }
+            cursor += 10;
+            while (*cursor != '\0' && isspace((unsigned char)*cursor)) {
+                cursor++;
+            }
+            char addr[64];
+            size_t len = 0;
+            while (cursor[len] != '\0' && !isspace((unsigned char)cursor[len]) && len + 1 < sizeof(addr)) {
+                addr[len] = cursor[len];
+                len++;
+            }
+            addr[len] = '\0';
+            uint32_t parsed = 0;
+            if (nat_parse_dotted_ipv4(addr, &parsed) && parsed != 0) {
+                server = parsed;
+                break;
+            }
+        }
+        fclose(resolv);
+    }
+#endif
     return server;
 }
 
@@ -160,12 +200,15 @@ uint16_t nat_sockaddr_port(const struct sockaddr_in *address) {
 }
 
 bool nat_set_nonblocking(SOCKET socket_handle) {
-    u_long mode = 1;
-    return ioctlsocket(socket_handle, FIONBIO, &mode) == 0;
+    return host_net_set_nonblocking(socket_handle);
 }
 
 uint64_t nat_now_ms(void) {
+#ifdef _WIN32
     return (uint64_t)GetTickCount64();
+#else
+    return host_monotonic_ns_now() / 1000000ULL;
+#endif
 }
 
 bool nat_send_wire_frame(NatContext_t *context, uint8_t *frame, size_t payload_length) {
@@ -254,7 +297,7 @@ bool nat_emit_ipv4_udp_ethernet(
     memset(ip, 0, 20);
     ip[0] = 0x45;
     nic_write_be16(ip + 2, (uint16_t)ip_total);
-    uint16_t id = (uint16_t)(InterlockedIncrement(&context->ip_id_counter) & 0xFFFF);
+    uint16_t id = (uint16_t)(host_atomic_inc_i32(&context->ip_id_counter) & 0xFFFF);
     nic_write_be16(ip + 4, id);
     nic_write_be16(ip + 6, 0x4000);
     ip[8] = 64;
@@ -332,7 +375,7 @@ bool nat_emit_ipv4_tcp(
     memset(ip, 0, 20);
     ip[0] = 0x45;
     nic_write_be16(ip + 2, (uint16_t)ip_total);
-    uint16_t id = (uint16_t)(InterlockedIncrement(&context->ip_id_counter) & 0xFFFF);
+    uint16_t id = (uint16_t)(host_atomic_inc_i32(&context->ip_id_counter) & 0xFFFF);
     nic_write_be16(ip + 4, id);
     nic_write_be16(ip + 6, 0x4000);
     ip[8] = 64;
@@ -386,7 +429,7 @@ bool nat_emit_ipv4_icmp(
     memset(ip, 0, 20);
     ip[0] = 0x45;
     nic_write_be16(ip + 2, (uint16_t)ip_total);
-    uint16_t id = (uint16_t)(InterlockedIncrement(&context->ip_id_counter) & 0xFFFF);
+    uint16_t id = (uint16_t)(host_atomic_inc_i32(&context->ip_id_counter) & 0xFFFF);
     nic_write_be16(ip + 4, id);
     nic_write_be16(ip + 6, 0x4000);
     ip[8] = 64;

@@ -1,17 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #ifndef NIC_NAT_INTERNAL_H
 #define NIC_NAT_INTERNAL_H
 
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef FD_SETSIZE
-#define FD_SETSIZE 512
-#endif
-
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <windows.h>
-
+#include "./host_net.h"
 #include "./nic_backend.h"
 #include "./nic_proto.h"
 
@@ -172,37 +164,37 @@ struct NatContext {
     uint32_t upstream_dns_ip;
     uint16_t upstream_dns_port;
 
-    CRITICAL_SECTION queue_lock;
+    host_mutex_t queue_lock;
     uint8_t tx_frames[NAT_TX_QUEUE_CAPACITY][NAT_TX_FRAME_CAPACITY];
     size_t tx_lengths[NAT_TX_QUEUE_CAPACITY];
     size_t tx_head;
     size_t tx_tail;
     size_t tx_count;
-    volatile LONG stopping;
+    volatile host_atomic_i32_t stopping;
 
     SOCKET wake_receiver;
     SOCKET wake_sender;
     struct sockaddr_in wake_address;
     uint16_t wake_port;
 
-    HANDLE worker_thread;
+    host_thread_t worker_thread;
 
     NatUdpFlow_t udp_flows[NAT_MAX_UDP_FLOWS];
     NatUdpListener_t udp_listeners[NAT_MAX_UDP_LISTENERS];
     NatTcpFlow_t tcp_flows[NAT_MAX_TCP_FLOWS];
     NatTcpListener_t tcp_listeners[NAT_MAX_TCP_LISTENERS];
 
-    volatile LONG ip_id_counter;
-    volatile LONG tcp_isn_counter;
+    volatile host_atomic_i32_t ip_id_counter;
+    volatile host_atomic_i32_t tcp_isn_counter;
 
-    CRITICAL_SECTION icmp_lock;
-    CONDITION_VARIABLE icmp_condition;
+    host_mutex_t icmp_lock;
+    host_cond_t icmp_condition;
     NatIcmpRequest icmp_requests[NAT_ICMP_QUEUE_CAPACITY];
     size_t icmp_head;
     size_t icmp_tail;
     size_t icmp_count;
-    volatile LONG icmp_stopping;
-    HANDLE icmp_thread;
+    volatile host_atomic_i32_t icmp_stopping;
+    host_thread_t icmp_thread;
 };
 typedef struct NatContext NatContext_t;
 

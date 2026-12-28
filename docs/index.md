@@ -14,6 +14,7 @@ RISC-Wind 是自定义 64 位 ISA (Wind) 的 CPU 模拟器、汇编/链接工具
 | [网络](networking/index.md)      | Guest 协议栈、网卡驱动与 NAT 后端、裸机/网络 socket、Lua socket |
 | [wdos](wdos/index.md)            | wdos 内核、Shell、程序模型、syscall、guest 工具链与运行时       |
 | [文件系统](filesystem/ext2.md)   | 独立 ext2 文件系统驱动                                          |
+| [优化与加速演进计划](optimization-and-acceleration-plan.md) | CPU (JIT/多核) 与 GPU (Metal/显示/Compute) 分阶段架构设计 |
 
 ## 按任务查找
 

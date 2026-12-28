@@ -1,0 +1,63 @@
+RISC-Wind
+Copyright 2026 星灿长风v (StarWindv)
+
+This product includes software developed by 星灿长风v (StarWindv)
+(https://github.com/StarWindv/RISC-Wind) and contributors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License in the LICENSE file accompanying
+this distribution, or at:
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+------------------------------------------------------------------------
+Modifications Notice (Apache License 2.0, Section 4(b))
+------------------------------------------------------------------------
+
+This repository (https://github.com/GeminiMortal/RISC-Wind) is a modified
+distribution derived from RISC-Wind originally authored by 星灿长风v
+(StarWindv) and released under the Apache License, Version 2.0.
+
+Modifications made by GeminiMortal in 2026 include:
+- Added POSIX host portability layer (`Image/host_platform.h`,
+  `Devices/host_net.h`) and adapted host-side modules (`CPU/`, `Devices/`,
+  `SSD/`, `Image/`, `Firmware/BootLoader/bootloader_test.c`) so the emulator,
+  assembler, linker, MMIO devices, SSD, and NIC backends build and run
+  natively on macOS and Linux while preserving Windows support.
+- Updated build configurations (`CMakeLists.txt`, `Compiler/llvm/CMakeLists.txt`,
+  `Examples/wdos/wdos_build/builder.py`) and documentation (`README.md`,
+  `docs/getting-started/build.md`) for cross-platform builds.
+
+Modified and newly added files in this distribution are licensed under the
+Apache License, Version 2.0, unless otherwise stated in individual files.
+
+------------------------------------------------------------------------
+Third-Party Components and Notices
+------------------------------------------------------------------------
+
+This repository references or integrates the following third-party software
+components. Each component remains under its respective upstream license:
+
+1. `Examples/wdos/libc/wdos_socket.c`
+   License: BSD-3-Clause (SPDX-License-Identifier: BSD-3-Clause)
+
+2. External Git Submodules (see `.gitmodules`, not vendored directly in this
+   repository and governed by their respective upstream licenses):
+   - `.repos/M2-Planet` — M2-Planet-Wind
+     (https://github.com/StarWindv/M2-Planet-Wind) / M2-Planet (GPL-3.0)
+   - `.repos/picolibc` — picolibc-wind
+     (https://github.com/StarWindv/picolibc-wind) / picolibc (BSD-3-Clause
+     and compatible permissive licenses)
+   - `.repos/QBE/QBE` — qbe-wind
+     (https://github.com/starwindv/qbe-wind) / QBE (MIT)
+   - `.repos/QBE/CProc` — cproc-wind
+     (https://github.com/starwindv/cproc-wind) / CProc (BSD-2-Clause)
+   - `.repos/lua` — Lua (https://github.com/lua/lua, MIT)
+   - `.repos/quickjs` — QuickJS (https://github.com/bellard/quickjs, MIT)
+   - `.repos/minizip-ng` — minizip-ng
+     (https://github.com/zlib-ng/minizip-ng, zlib)
+
+3. `Examples/wdos/tree/`
+   Independent C implementation providing a Unix `tree`-compatible CLI for
+   wdos, licensed under Apache License, Version 2.0.

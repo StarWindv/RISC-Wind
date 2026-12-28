@@ -19,6 +19,7 @@ def main():
     parser.add_argument("--windasm", required=True)
     parser.add_argument("--windld", required=True)
     parser.add_argument("--emulator", required=True)
+    parser.add_argument("--wdos-mkimage", default="")
     parser.add_argument("--picolibc-build", default=None)
     arguments = parser.parse_args()
 
@@ -37,12 +38,20 @@ def main():
     os.environ["WIND_LLVM_WINDLLC"] = arguments.windllc
     os.environ["WIND_WINDASM"] = arguments.windasm
     os.environ["WIND_WINDLD"] = arguments.windld
+    os.environ["WIND_EMULATOR"] = arguments.emulator
+    if arguments.wdos_mkimage:
+        os.environ["WDOS_MKIMAGE"] = arguments.wdos_mkimage
     if arguments.clang_resource_dir:
         os.environ["WIND_CLANG_RESOURCE_DIR"] = arguments.clang_resource_dir
     sys.path.insert(0, str(root / "Examples" / "wdos"))
     libc_archive = picolibc_build / "libc.a"
     semihost_archive = picolibc_build / "libos" / "semihost" / "libsemihost.a"
-    if not libc_archive.exists() or not semihost_archive.exists():
+    if (
+        not libc_archive.exists()
+        or libc_archive.stat().st_size < 1024
+        or not semihost_archive.exists()
+        or semihost_archive.stat().st_size < 256
+    ):
         import build as wdos_build  # noqa: E402
         picolibc_build = wdos_build.Builder(work, 4096, 0x4000000).ensure_picolibc_build()
         libc_archive = picolibc_build / "libc.a"

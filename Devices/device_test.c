@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "../CPU/cpu.h"
 #include "./mmio.h"
 #include "./terminal.h"
@@ -7,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../Image/host_platform.h"
 
 static int failures = 0;
 
@@ -192,7 +195,7 @@ int main(void) {
         mmio_bus_write64(&bus, MMIO_CLOCK_BASE + CLOCK_MMIO_REGISTER_CONTROL, CLOCK_CONTROL_ENABLE) == MMIO_RESULT_OK,
         "clock enable write"
     );
-    Sleep(5);
+    host_sleep_ms(5);
     uint64_t ticks_running = 0;
     test_check(
         mmio_bus_read64(&bus, MMIO_CLOCK_BASE + CLOCK_MMIO_REGISTER_TICKS, &ticks_running) == MMIO_RESULT_OK
@@ -206,7 +209,7 @@ int main(void) {
     uint64_t ticks_stopped_a = 0;
     uint64_t ticks_stopped_b = 0;
     mmio_bus_read64(&bus, MMIO_CLOCK_BASE + CLOCK_MMIO_REGISTER_TICKS, &ticks_stopped_a);
-    Sleep(2);
+    host_sleep_ms(2);
     mmio_bus_read64(&bus, MMIO_CLOCK_BASE + CLOCK_MMIO_REGISTER_TICKS, &ticks_stopped_b);
     test_check(ticks_stopped_a == ticks_stopped_b, "clock ticks freeze when disabled");
     test_check(
@@ -272,7 +275,7 @@ int main(void) {
             timer_fired = true;
             break;
         }
-        Sleep(2);
+        host_sleep_ms(2);
     }
     test_check(timer_fired, "clock timer compare raises timer interrupt line");
     mmio_bus_write64(&bus, MMIO_INTC_BASE + INTC_MMIO_REGISTER_CLEAR, 1ULL << INTC_LINE_TIMER);
