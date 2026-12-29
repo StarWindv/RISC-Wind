@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified for POSIX/macOS host support (2026); see NOTICE.
-#include "./host_net.h"
+#include "../host_net.h"
 #include "./nic_backend.h"
 
 #include <stdlib.h>

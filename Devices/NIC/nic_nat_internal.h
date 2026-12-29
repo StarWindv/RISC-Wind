@@ -3,7 +3,7 @@
 #ifndef NIC_NAT_INTERNAL_H
 #define NIC_NAT_INTERNAL_H
 
-#include "./host_net.h"
+#include "../host_net.h"
 #include "./nic_backend.h"
 #include "./nic_proto.h"
 

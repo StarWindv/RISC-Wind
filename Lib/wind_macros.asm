@@ -1,7 +1,7 @@
-// RISC-Wind 基础宏库: 需要显式 @[include(path="...")]。
+// RISC-Wind 基础宏库: 需要显式 @[include(path="...")]
 // 约定:
-// - 宏参数由 $name 替换; 宏内局部标签写作 %%name, 每次展开自动生成唯一标签。
-// - 带临时寄存器的宏只保证列出的输出/临时寄存器语义; 参数说明中明确 clobber 的寄存器会被改写。
+// - 宏参数由 $name 替换; 宏内局部标签写作 %%name, 每次展开自动生成唯一标签
+// - 带临时寄存器的宏只保证列出的输出/临时寄存器语义; 参数说明中明确 clobber 的寄存器会被改写
 
 #define @[rodata]
     @[data(init=true, permission="r")]
@@ -16,7 +16,7 @@
 #endef
 
 // MUL: result = a * b (64-bit 低 64 位)
-// clobber: a, b, result, tmp, count; 五个寄存器必须互不相同。
+// clobber: a, b, result, tmp, count; 五个寄存器必须互不相同
 #define @[mul(a, b, result, tmp, count)]
     SSUB $result, $result $result
     SSUB $tmp, $tmp $tmp
@@ -35,7 +35,7 @@
 
 // UDIVMOD: 无符号除法; quotient = n / d, remainder = n % d
 // clobber: n, quotient, remainder, tmp, count; d 保持不变;
-// n、d、quotient、remainder、tmp、count 应为互不相同的寄存器; d != 0。
+// n、d、quotient、remainder、tmp、count 应为互不相同的寄存器; d != 0
 #define @[udivmod(n, d, quotient, remainder, tmp, count)]
     SSUB $quotient, $quotient $quotient
     SSUB $remainder, $remainder $remainder
@@ -58,7 +58,7 @@
 
 // ARSHIFT: result = value 算术右移 amount 位 (64-bit; amount 0..63)
 // clobber: result, temp1, temp2; amount 与 value 保持不变;
-// amount、value、result、temp1、temp2 应为互不相同的寄存器。
+// amount、value、result、temp1、temp2 应为互不相同的寄存器
 #define @[arshift(amount, value, result, temp1, temp2)]
     LRSFT 63, $value $temp1
     SSUB 0, $temp1 $temp1

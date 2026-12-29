@@ -41,7 +41,7 @@ NAT 后端在模拟器进程内建立后台线程, 使用宿主 socket 实现:
 - guest 始终把 DNS 查询发给 DHCP 下发的网关地址 `nat_gateway_ip:53`; NAT 代理再把查询转发到
   `nat_dns_ip:nat_dns_port` (上游解析器). 正常联网时不要设置 `--nat-dns-ip`/`--nat-dns-port`, 留空即可自动使用宿主 DNS.
 - `--port-map udp:9898:53` 是**宿主到 guest 的入站映射** (宿主端口 9898 -> guest 端口 53),
-  用于 guest 自己运行 DNS 服务; 它与 guest 出站 DNS 解析无关, 也不是“把 guest 的 DNS 请求映射到宿主”.
+  用于 guest 自己运行 DNS 服务; 它与 guest 出站 DNS 解析无关, 不是"把 guest 的 DNS 请求映射到宿主".
 - 如果 `nat_dns_ip` 是回环地址 (如 `127.0.0.1`) 且 `nat_dns_port` 与某个 UDP 端口映射的宿主端口相同,
   上游查询会打到 NAT 自己监听的 UDP socket 并绕回 guest. 模拟器会检测这种遮蔽并回退到宿主 DNS, 同时打印:
   ```text

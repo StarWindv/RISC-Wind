@@ -1,6 +1,6 @@
 # RISC-Wind 文档
 
-RISC-Wind 是自定义 64 位 ISA (Wind) 的 CPU 模拟器、汇编/链接工具链、MMIO 设备、ext2 驱动与磁盘操作系统 wdos 组成的完整实验平台。
+RISC-Wind 是自定义 64 位 ISA (Wind) 的 CPU 模拟器、汇编/链接工具链、MMIO 设备、ext2 驱动与磁盘操作系统 wdos 组成的完整实验平台.
 
 ## 文档导航
 

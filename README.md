@@ -7,9 +7,17 @@ RISC-Wind 是一套自定义 64 位指令集 (Wind) 实验平台:
 - WindAssembly BootLoader、终端/时钟/中断控制器/键盘/RTC/网卡等 MMIO 设备与文件模拟 SSD;
 - C 工具链: LLVM 18 out-of-tree 后端 `windllc-llvm` (推荐) 与旧版 `windllc`, 以及 QBE/CProc Wind 目标;
 - 独立 ext2 文件系统驱动与磁盘操作系统 `wdos`: 交互式 Shell、程序加载、M2-Planet/CProc+QBE/picolibc 工具链、
-  Lua (含 `socket` 模块) 与 QuickJS.
+  Lua 与 QuickJS.
 
 完整的架构、设备、编程、工具链、网络与 wdos 文档见 **[文档中心](docs/index.md)**.
+
+---
+
+## 方向
+
+见[此处](./碎碎念.md).
+
+---
 
 ## 快速开始
 
@@ -40,6 +48,8 @@ build/emulator .temp/wdos/run/config.bin --disk .temp/wdos/run/ssd.img
 python Examples/wdos/build.py --out .temp/wdos_net --nic-backend nat
 ```
 
+---
+
 ## 仓库结构
 
 | 路径                              | 内容                                                           |
@@ -55,6 +65,8 @@ python Examples/wdos/build.py --out .temp/wdos_net --nic-backend nat
 | `Scripts/`                        | 镜像打包脚本 (`make_runable_img.py`)                           |
 | `docs/`                           | 分类文档                                                       |
 
+---
+
 ## 文档
 
 - [文档中心](docs/index.md)
@@ -67,10 +79,14 @@ python Examples/wdos/build.py --out .temp/wdos_net --nic-backend nat
 - [wdos](docs/wdos/index.md): Shell、程序模型、syscall、工具链、Lua/QuickJS
 - [文件系统](docs/filesystem/ext2.md): ext2 驱动
 
+---
+
 ## 相关项目
 
 - [M2-Planet-Wind](https://github.com/StarWindv/M2-Planet-Wind): 运行在 Wind 上并自举的 M2-Planet 移植;
 - [picolibc-wind](https://github.com/StarWindv/picolibc-wind): 带 Wind 机器层、软浮点与 POSIX socket 的 picolibc 移植.
+
+---
 
 ## 开源协议与署名
 

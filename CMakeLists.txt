@@ -58,22 +58,22 @@ add_library(devices STATIC
     Devices/clock.c
     Devices/rtc.c
     Devices/interrupt_controller.c
-    Devices/nic.c
-    Devices/nic_tx.c
-    Devices/nic_rx.c
-    Devices/nic_proto.c
+    Devices/NIC/nic.c
+    Devices/NIC/nic_tx.c
+    Devices/NIC/nic_rx.c
+    Devices/NIC/nic_proto.c
 )
 target_link_libraries(devices PUBLIC Threads::Threads)
 
 add_library(nic_backends STATIC
-    Devices/nic_backend.c
-    Devices/nic_backend_loopback.c
-    Devices/nic_backend_vnet.c
-    Devices/nic_nat.c
-    Devices/nic_nat_util.c
-    Devices/nic_nat_udp.c
-    Devices/nic_nat_tcp.c
-    Devices/nic_nat_icmp.c
+    Devices/NIC/nic_backend.c
+    Devices/NIC/nic_backend_loopback.c
+    Devices/NIC/nic_backend_vnet.c
+    Devices/NIC/nic_nat.c
+    Devices/NIC/nic_nat_util.c
+    Devices/NIC/nic_nat_udp.c
+    Devices/NIC/nic_nat_tcp.c
+    Devices/NIC/nic_nat_icmp.c
 )
 if(WIN32)
     target_link_libraries(nic_backends PUBLIC devices ws2_32 iphlpapi)
@@ -102,6 +102,8 @@ add_library(ext2_core STATIC
 
 add_library(cpu_core STATIC
     CPU/cpu.c
+    CPU/cpu_memory.c
+    CPU/cpu_execute.c
     CPU/cpu_system.c
     CPU/mmu.c
     CPU/mmu_io.c
@@ -116,6 +118,8 @@ if(WIND_ENABLE_JIT)
     enable_language(ASM)
     add_library(cpu_jit STATIC
         CPU/jit/wind_jit.c
+        CPU/jit/wind_jit_emit.c
+        CPU/jit/wind_jit_translate.c
         CPU/jit/x64_templates.S
     )
     target_include_directories(cpu_jit PUBLIC CPU)
@@ -202,11 +206,11 @@ add_executable(rtc_test Devices/rtc_test.c)
 target_link_libraries(rtc_test PRIVATE cpu_core)
 add_test(NAME rtc_test COMMAND rtc_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
-add_executable(nic_test Devices/nic_test.c)
+add_executable(nic_test Devices/NIC/nic_test.c)
 target_link_libraries(nic_test PRIVATE cpu_core nic_backends)
 add_test(NAME nic_test COMMAND nic_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
-add_executable(nic_nat_test Devices/nic_nat_test.c Devices/nic_nat_tcp_test.c)
+add_executable(nic_nat_test Devices/NIC/nic_nat_test.c Devices/NIC/nic_nat_tcp_test.c)
 target_link_libraries(nic_nat_test PRIVATE cpu_core nic_backends)
 add_test(NAME nic_nat_test COMMAND nic_nat_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 

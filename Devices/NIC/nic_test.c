@@ -4,9 +4,9 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 
-#include "./host_net.h"
+#include "../host_net.h"
 
-#include "../CPU/cpu.h"
+#include "../../CPU/cpu.h"
 #include "./nic.h"
 #include "./nic_internal.h"
 #include "./nic_proto.h"
