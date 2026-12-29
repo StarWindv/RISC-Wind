@@ -1,10 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./ssd.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
-#include <windows.h>
+#include "../Image/host_platform.h"
 
 #define SSD_FORMAT_VERSION 1U
 #define SSD_METADATA_MAGIC 0x445353444E495752ULL
@@ -31,12 +33,12 @@ struct SSD {
     uint64_t total_block_count;
     SSDGuestMemory_t guest_memory;
 
-    CRITICAL_SECTION queue_lock;
-    CONDITION_VARIABLE queue_condition;
+    host_mutex_t queue_lock;
+    host_cond_t queue_condition;
     struct SSDQueueNode *queue_head;
     struct SSDQueueNode *queue_tail;
     bool stopping;
-    HANDLE worker_thread;
+    host_thread_t worker_thread;
     SSDCompletionCallback completion_callback;
     void *completion_context;
 };
@@ -292,13 +294,18 @@ static void ssd_execute_request(SSD_t *ssd, const SSDRequest_t *request) {
     ssd_write_status(ssd, request->status_address, completion);
 }
 
-static DWORD WINAPI ssd_worker_entry(LPVOID argument) {
+#ifdef _WIN32
+static DWORD WINAPI ssd_worker_entry(LPVOID argument)
+#else
+static void *ssd_worker_entry(void *argument)
+#endif
+{
     SSD_t *ssd = (SSD_t *)argument;
     for (;;) {
         struct SSDQueueNode *node = NULL;
-        EnterCriticalSection(&ssd->queue_lock);
+        host_mutex_lock(&ssd->queue_lock);
         while (!ssd->stopping && ssd->queue_head == NULL) {
-            SleepConditionVariableCS(&ssd->queue_condition, &ssd->queue_lock, INFINITE);
+            host_cond_wait(&ssd->queue_condition, &ssd->queue_lock);
         }
         if (ssd->queue_head != NULL) {
             node = ssd->queue_head;
@@ -308,7 +315,7 @@ static DWORD WINAPI ssd_worker_entry(LPVOID argument) {
             }
         }
         bool should_exit = (node == NULL && ssd->stopping);
-        LeaveCriticalSection(&ssd->queue_lock);
+        host_mutex_unlock(&ssd->queue_lock);
 
         if (should_exit) {
             break;
@@ -317,10 +324,10 @@ static DWORD WINAPI ssd_worker_entry(LPVOID argument) {
             continue;
         }
         ssd_execute_request(ssd, &node->request);
-        EnterCriticalSection(&ssd->queue_lock);
+        host_mutex_lock(&ssd->queue_lock);
         SSDCompletionCallback callback = ssd->completion_callback;
         void *callback_context = ssd->completion_context;
-        LeaveCriticalSection(&ssd->queue_lock);
+        host_mutex_unlock(&ssd->queue_lock);
         if (callback != NULL) {
             callback(callback_context);
         }
@@ -398,12 +405,18 @@ SSD_t *ssd_open(const char *image_path, const SSDGuestMemory_t *guest_memory, en
     ssd->total_block_count = total_blocks;
     ssd->guest_memory = *guest_memory;
 
-    InitializeCriticalSection(&ssd->queue_lock);
-    InitializeConditionVariable(&ssd->queue_condition);
+    if (!host_mutex_init(&ssd->queue_lock) || !host_cond_init(&ssd->queue_condition)) {
+        host_mutex_destroy(&ssd->queue_lock);
+        host_cond_destroy(&ssd->queue_condition);
+        fclose(file);
+        free(ssd);
+        ssd_set_error(error, SSD_ERROR_THREAD);
+        return NULL;
+    }
 
-    ssd->worker_thread = CreateThread(NULL, 0, ssd_worker_entry, ssd, 0, NULL);
-    if (ssd->worker_thread == NULL) {
-        DeleteCriticalSection(&ssd->queue_lock);
+    if (!host_thread_create(&ssd->worker_thread, ssd_worker_entry, ssd)) {
+        host_cond_destroy(&ssd->queue_condition);
+        host_mutex_destroy(&ssd->queue_lock);
         fclose(file);
         free(ssd);
         ssd_set_error(error, SSD_ERROR_THREAD);
@@ -417,17 +430,14 @@ void ssd_close(SSD_t *ssd) {
         return;
     }
 
-    EnterCriticalSection(&ssd->queue_lock);
+    host_mutex_lock(&ssd->queue_lock);
     ssd->stopping = true;
-    WakeAllConditionVariable(&ssd->queue_condition);
-    LeaveCriticalSection(&ssd->queue_lock);
+    host_cond_broadcast(&ssd->queue_condition);
+    host_mutex_unlock(&ssd->queue_lock);
 
-    if (ssd->worker_thread != NULL) {
-        WaitForSingleObject(ssd->worker_thread, INFINITE);
-        CloseHandle(ssd->worker_thread);
-    }
-
-    DeleteCriticalSection(&ssd->queue_lock);
+    host_thread_join(&ssd->worker_thread);
+    host_cond_destroy(&ssd->queue_condition);
+    host_mutex_destroy(&ssd->queue_lock);
     if (ssd->image != NULL) {
         fclose(ssd->image);
     }
@@ -445,9 +455,9 @@ bool ssd_submit(SSD_t *ssd, const SSDRequest_t *request) {
     node->request = *request;
     node->next = NULL;
 
-    EnterCriticalSection(&ssd->queue_lock);
+    host_mutex_lock(&ssd->queue_lock);
     if (ssd->stopping) {
-        LeaveCriticalSection(&ssd->queue_lock);
+        host_mutex_unlock(&ssd->queue_lock);
         free(node);
         return false;
     }
@@ -457,8 +467,8 @@ bool ssd_submit(SSD_t *ssd, const SSDRequest_t *request) {
         ssd->queue_tail->next = node;
     }
     ssd->queue_tail = node;
-    WakeConditionVariable(&ssd->queue_condition);
-    LeaveCriticalSection(&ssd->queue_lock);
+    host_cond_signal(&ssd->queue_condition);
+    host_mutex_unlock(&ssd->queue_lock);
     return true;
 }
 
@@ -477,8 +487,8 @@ void ssd_set_completion_callback(SSD_t *ssd, SSDCompletionCallback callback, voi
     if (ssd == NULL) {
         return;
     }
-    EnterCriticalSection(&ssd->queue_lock);
+    host_mutex_lock(&ssd->queue_lock);
     ssd->completion_callback = callback;
     ssd->completion_context = context;
-    LeaveCriticalSection(&ssd->queue_lock);
+    host_mutex_unlock(&ssd->queue_lock);
 }

@@ -1,10 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <windows.h>
+#include "../host_net.h"
 
 #include "../../CPU/cpu.h"
 #include "./nic.h"
@@ -734,7 +734,7 @@ static void test_interrupts_and_throttle(Fixture_t *fixture) {
             throttled_arrived = true;
             break;
         }
-        Sleep(1);
+        host_sleep_ms(1);
     }
     nic_reg_read(fixture, NIC_MMIO_REGISTER_ICR, &cause);
     test_check(!immediate && throttled_arrived && (cause & NIC_INT_QUEUE_RX(0)) != 0,
@@ -766,14 +766,13 @@ static bool vnet_wait_for_rx_head(Fixture_t *fixture, uint64_t expected, int att
         if (head >= expected) {
             return true;
         }
-        Sleep(1);
+        host_sleep_ms(1);
     }
     return false;
 }
 
 static void test_udp_vnet(void) {
-    WSADATA data;
-    test_check(WSAStartup(MAKEWORD(2, 2), &data) == 0, "winsock startup for vnet test");
+    test_check(host_net_startup(), "socket startup for vnet test");
     SOCKET host_socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     struct sockaddr_in host_address;
     memset(&host_address, 0, sizeof(host_address));
@@ -781,8 +780,8 @@ static void test_udp_vnet(void) {
     host_address.sin_addr.s_addr = htonl(0x7F000001U);
     host_address.sin_port = 0;
     bool host_ready = host_socket != INVALID_SOCKET
-        && bind(host_socket, (const struct sockaddr *)&host_address, sizeof(host_address)) == 0;
-    int host_address_length = (int)sizeof(host_address);
+        && bind(host_socket, (const struct sockaddr *)&host_address, (int)sizeof(host_address)) == 0;
+    host_socklen_t host_address_length = (host_socklen_t)sizeof(host_address);
     if (host_ready) {
         getsockname(host_socket, (struct sockaddr *)&host_address, &host_address_length);
     }
@@ -809,7 +808,7 @@ static void test_udp_vnet(void) {
     if (vnet_port == 0) {
         fixture_teardown(&fixture);
         closesocket(host_socket);
-        WSACleanup();
+        host_net_cleanup();
         return;
     }
     nic_device_attach_backend(&fixture.nic, &fixture.backend);
@@ -840,13 +839,13 @@ static void test_udp_vnet(void) {
     vnet_address.sin_family = AF_INET;
     vnet_address.sin_addr.s_addr = htonl(0x7F000001U);
     vnet_address.sin_port = htons(vnet_port);
-    int sent = sendto(
+    int sent = (int)sendto(
         host_socket,
         (const char *)wire,
         (int)(payload_length + 4),
         0,
         (const struct sockaddr *)&vnet_address,
-        sizeof(vnet_address)
+        (host_socklen_t)sizeof(vnet_address)
     );
     bool received = sent == (int)(payload_length + 4) && vnet_wait_for_rx_head(&fixture, 1, 2000);
     uint64_t rx0 = 0;
@@ -864,10 +863,9 @@ static void test_udp_vnet(void) {
     fill_pattern(guest_frame, sizeof(guest_frame), 0x61);
     write_mac(guest_frame, TEST_NIC_MAC);
     tx_submit_single(&fixture, 8, 256, guest_frame, sizeof(guest_frame), NIC_DESC_W1_EOP | NIC_DESC_W1_RS);
-    DWORD timeout_ms = 2000;
-    setsockopt(host_socket, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout_ms, sizeof(timeout_ms));
+    host_net_set_recv_timeout_ms(host_socket, 2000);
     uint8_t host_received[64];
-    int host_length = recvfrom(
+    int host_length = (int)recvfrom(
         host_socket,
         (char *)host_received,
         (int)sizeof(host_received),
@@ -889,7 +887,7 @@ static void test_udp_vnet(void) {
 
     fixture_teardown(&fixture);
     closesocket(host_socket);
-    WSACleanup();
+    host_net_cleanup();
 }
 
 int main(void) {

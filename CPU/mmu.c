@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./mmu.h"
 
 #include <stdlib.h>
@@ -98,29 +100,29 @@ uint8_t *mmu_page_allocate(MMU_t *mmu, uint64_t page_number) {
     if (mmu == NULL || !mmu->lock_initialized) {
         return NULL;
     }
-    EnterCriticalSection(&mmu->page_lock);
+    host_mutex_lock(&mmu->page_lock);
     uint8_t *existing = mmu_page_find(mmu, page_number);
     if (existing != NULL) {
-        LeaveCriticalSection(&mmu->page_lock);
+        host_mutex_unlock(&mmu->page_lock);
         return existing;
     }
     MMUPageTable_t *table = __atomic_load_n(&mmu->pages, __ATOMIC_RELAXED);
     if (table == NULL
         || mmu->page_count >= table->capacity - table->capacity / 4ULL) {
         if (!mmu_page_table_grow(mmu)) {
-            LeaveCriticalSection(&mmu->page_lock);
+            host_mutex_unlock(&mmu->page_lock);
             return NULL;
         }
         table = __atomic_load_n(&mmu->pages, __ATOMIC_RELAXED);
     }
     uint8_t *host = calloc(1, (size_t)MMU_PAGE_SIZE);
     if (host == NULL) {
-        LeaveCriticalSection(&mmu->page_lock);
+        host_mutex_unlock(&mmu->page_lock);
         return NULL;
     }
     mmu_page_table_insert(table, page_number + 1ULL, host);
     mmu->page_count++;
-    LeaveCriticalSection(&mmu->page_lock);
+    host_mutex_unlock(&mmu->page_lock);
     return host;
 }
 
@@ -131,7 +133,9 @@ bool mmu_init(MMU_t *mmu, uint64_t size) {
     memset(mmu, 0, sizeof(*mmu));
     mmu->size = size;
     mmu->region_version = 1;
-    InitializeCriticalSection(&mmu->page_lock);
+    if (!host_mutex_init(&mmu->page_lock)) {
+        return false;
+    }
     mmu->lock_initialized = true;
     return true;
 }
@@ -157,7 +161,7 @@ void mmu_destroy(MMU_t *mmu) {
         table = next;
     }
     if (mmu->lock_initialized) {
-        DeleteCriticalSection(&mmu->page_lock);
+        host_mutex_destroy(&mmu->page_lock);
         mmu->lock_initialized = false;
     }
     mmu->pages = NULL;

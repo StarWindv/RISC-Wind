@@ -1,12 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./clock.h"
 
 #include <string.h>
 
 
 static int64_t clock_current_counter(void) {
-    LARGE_INTEGER counter;
-    QueryPerformanceCounter(&counter);
-    return (int64_t)counter.QuadPart;
+    int64_t counter = 0;
+    host_monotonic_counter_freq(&counter, NULL);
+    return counter;
 }
 
 static uint64_t clock_compute_ticks_locked(const ClockDevice_t *device) {
@@ -25,7 +27,7 @@ static uint64_t clock_compute_ticks_locked(const ClockDevice_t *device) {
 
 static bool clock_mmio_read(void *context, uint64_t offset, uint64_t *value) {
     ClockDevice_t *device = (ClockDevice_t *)context;
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     bool result = true;
     switch (offset) {
         case CLOCK_MMIO_REGISTER_FREQUENCY:
@@ -45,13 +47,13 @@ static bool clock_mmio_read(void *context, uint64_t offset, uint64_t *value) {
             result = false;
             break;
     }
-    LeaveCriticalSection(&device->lock);
+    host_mutex_unlock(&device->lock);
     return result;
 }
 
 static bool clock_mmio_write(void *context, uint64_t offset, uint64_t value) {
     ClockDevice_t *device = (ClockDevice_t *)context;
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     bool result = true;
     switch (offset) {
         case CLOCK_MMIO_REGISTER_FREQUENCY: {
@@ -86,20 +88,25 @@ static bool clock_mmio_write(void *context, uint64_t offset, uint64_t value) {
             result = false;
             break;
     }
-    LeaveCriticalSection(&device->lock);
+    host_mutex_unlock(&device->lock);
     return result;
 }
 
-static DWORD WINAPI clock_worker_entry(LPVOID argument) {
+#ifdef _WIN32
+static DWORD WINAPI clock_worker_entry(LPVOID argument)
+#else
+static void *clock_worker_entry(void *argument)
+#endif
+{
     ClockDevice_t *device = (ClockDevice_t *)argument;
     for (;;) {
-        DWORD wait_result = WaitForSingleObject(device->stop_event, 1);
-        if (wait_result != WAIT_TIMEOUT) {
+        uint32_t wait_result = host_event_wait_ms(&device->stop_event, 1);
+        if (wait_result != HOST_EVENT_WAIT_TIMEOUT) {
             break;
         }
         bool fire = false;
         InterruptController_t *controller = NULL;
-        EnterCriticalSection(&device->lock);
+        host_mutex_lock(&device->lock);
         if (device->enabled
             && device->irq_enabled
             && device->timer_armed
@@ -111,7 +118,7 @@ static DWORD WINAPI clock_worker_entry(LPVOID argument) {
                 fire = true;
             }
         }
-        LeaveCriticalSection(&device->lock);
+        host_mutex_unlock(&device->lock);
         if (fire) {
             intc_raise(controller, INTC_LINE_TIMER);
         }
@@ -124,30 +131,29 @@ bool clock_device_init(ClockDevice_t *device) {
         return false;
     }
     memset(device, 0, sizeof(*device));
-    LARGE_INTEGER frequency;
-    if (!QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0) {
+    int64_t frequency = 0;
+    if (!host_monotonic_counter_freq(NULL, &frequency) || frequency <= 0) {
         return false;
     }
     device->frequency_hz = 1000000ULL;
     device->base_ticks = 0;
     device->start_counter = 0;
-    device->qpc_frequency = (int64_t)frequency.QuadPart;
+    device->qpc_frequency = frequency;
     device->enabled = false;
     device->irq_enabled = false;
     device->timer_compare = 0;
     device->timer_armed = false;
     device->interrupt_controller = NULL;
-    InitializeCriticalSection(&device->lock);
-    device->stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (device->stop_event == NULL) {
-        DeleteCriticalSection(&device->lock);
+    if (!host_mutex_init(&device->lock)) {
         return false;
     }
-    device->worker_thread = CreateThread(NULL, 0, clock_worker_entry, device, 0, NULL);
-    if (device->worker_thread == NULL) {
-        CloseHandle(device->stop_event);
-        device->stop_event = NULL;
-        DeleteCriticalSection(&device->lock);
+    if (!host_event_create(&device->stop_event, true)) {
+        host_mutex_destroy(&device->lock);
+        return false;
+    }
+    if (!host_thread_create(&device->worker_thread, clock_worker_entry, device)) {
+        host_event_destroy(&device->stop_event);
+        host_mutex_destroy(&device->lock);
         return false;
     }
     return true;
@@ -157,28 +163,19 @@ void clock_device_destroy(ClockDevice_t *device) {
     if (device == NULL) {
         return;
     }
-    if (device->stop_event != NULL) {
-        SetEvent(device->stop_event);
-    }
-    if (device->worker_thread != NULL) {
-        WaitForSingleObject(device->worker_thread, INFINITE);
-        CloseHandle(device->worker_thread);
-        device->worker_thread = NULL;
-    }
-    if (device->stop_event != NULL) {
-        CloseHandle(device->stop_event);
-        device->stop_event = NULL;
-    }
-    DeleteCriticalSection(&device->lock);
+    host_event_signal(&device->stop_event);
+    host_thread_join(&device->worker_thread);
+    host_event_destroy(&device->stop_event);
+    host_mutex_destroy(&device->lock);
 }
 
 void clock_device_attach_interrupt_controller(ClockDevice_t *device, InterruptController_t *controller) {
     if (device == NULL) {
         return;
     }
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     device->interrupt_controller = controller;
-    LeaveCriticalSection(&device->lock);
+    host_mutex_unlock(&device->lock);
 }
 
 MMIODevice_t clock_device_mmio(ClockDevice_t *device) {

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./nic_internal.h"
 #include "./nic_proto.h"
 
@@ -6,9 +8,9 @@
 #define NIC_MAX_TIMEOUT_MS 0x7FFFFFFFULL
 
 static uint64_t nic_qpc_now(void) {
-    LARGE_INTEGER counter;
-    QueryPerformanceCounter(&counter);
-    return (uint64_t)counter.QuadPart;
+    int64_t counter = 0;
+    host_monotonic_counter_freq(&counter, NULL);
+    return (uint64_t)counter;
 }
 
 static uint64_t nic_itr_to_ticks(const NicDevice_t *device, uint64_t microseconds) {
@@ -116,7 +118,7 @@ static bool nic_schedule_interrupt_locked(
     device->throttle_armed = true;
     device->throttle_deadline = nic_qpc_now()
         + nic_itr_to_ticks(device, device->interrupt_throttle_us);
-    WakeConditionVariable(&device->condition);
+    host_cond_signal(&device->condition);
     return false;
 }
 
@@ -145,7 +147,7 @@ bool nic_request_cause_locked(
 void nic_cancel_throttle_locked(NicDevice_t *device) {
     if (device->throttle_armed) {
         device->throttle_armed = false;
-        WakeConditionVariable(&device->condition);
+        host_cond_signal(&device->condition);
     }
 }
 
@@ -226,7 +228,7 @@ static bool nic_read_queue_register_locked(
 
 static bool nic_mmio_read(void *context, uint64_t offset, uint64_t *value) {
     NicDevice_t *device = (NicDevice_t *)context;
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     bool result = true;
     if (offset == NIC_MMIO_REGISTER_MAC_ADDR) {
         *value = device->mac_address & 0xFFFFFFFFFFFFULL;
@@ -284,7 +286,7 @@ static bool nic_mmio_read(void *context, uint64_t offset, uint64_t *value) {
     } else {
         result = false;
     }
-    LeaveCriticalSection(&device->lock);
+    host_mutex_unlock(&device->lock);
     return result;
 }
 
@@ -398,7 +400,7 @@ static bool nic_mmio_write(void *context, uint64_t offset, uint64_t value) {
     bool raise_interrupt = false;
     InterruptController_t *controller = NULL;
 
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     if (offset == NIC_MMIO_REGISTER_MAC_ADDR) {
         device->mac_address = value & 0xFFFFFFFFFFFFULL;
     } else if (offset == NIC_MMIO_REGISTER_CTRL) {
@@ -449,7 +451,7 @@ static bool nic_mmio_write(void *context, uint64_t offset, uint64_t value) {
                     + nic_itr_to_ticks(device, device->interrupt_throttle_us);
             }
         }
-        WakeConditionVariable(&device->condition);
+        host_cond_signal(&device->condition);
     } else if (offset >= NIC_MMIO_UNICAST_TABLE_OFFSET
         && offset < NIC_MMIO_UNICAST_TABLE_OFFSET + NIC_UNICAST_TABLE_COUNT * 8ULL) {
         uint64_t index = (offset - NIC_MMIO_UNICAST_TABLE_OFFSET) / 8ULL;
@@ -488,7 +490,7 @@ static bool nic_mmio_write(void *context, uint64_t offset, uint64_t value) {
     } else {
         result = false;
     }
-    LeaveCriticalSection(&device->lock);
+    host_mutex_unlock(&device->lock);
     if (result && raise_interrupt && controller != NULL) {
         intc_raise(controller, INTC_LINE_NIC);
     }
@@ -498,15 +500,20 @@ static bool nic_mmio_write(void *context, uint64_t offset, uint64_t value) {
     return result;
 }
 
-static DWORD WINAPI nic_worker_entry(LPVOID argument) {
+#ifdef _WIN32
+static DWORD WINAPI nic_worker_entry(LPVOID argument)
+#else
+static void *nic_worker_entry(void *argument)
+#endif
+{
     NicDevice_t *device = (NicDevice_t *)argument;
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     for (;;) {
         if (device->stop) {
             break;
         }
         if (!device->throttle_armed) {
-            SleepConditionVariableCS(&device->condition, &device->lock, INFINITE);
+            host_cond_wait(&device->condition, &device->lock);
             continue;
         }
         uint64_t now = nic_qpc_now();
@@ -514,11 +521,11 @@ static DWORD WINAPI nic_worker_entry(LPVOID argument) {
             device->throttle_armed = false;
             bool active = (device->interrupt_cause & device->interrupt_mask) != 0;
             InterruptController_t *controller = active ? device->interrupt_controller : NULL;
-            LeaveCriticalSection(&device->lock);
+            host_mutex_unlock(&device->lock);
             if (controller != NULL) {
                 intc_raise(controller, INTC_LINE_NIC);
             }
-            EnterCriticalSection(&device->lock);
+            host_mutex_lock(&device->lock);
             continue;
         }
         uint64_t remaining = device->throttle_deadline - now;
@@ -532,9 +539,9 @@ static DWORD WINAPI nic_worker_entry(LPVOID argument) {
         if (milliseconds > NIC_MAX_TIMEOUT_MS) {
             milliseconds = NIC_MAX_TIMEOUT_MS;
         }
-        SleepConditionVariableCS(&device->condition, &device->lock, (DWORD)milliseconds);
+        host_cond_wait_ms(&device->condition, &device->lock, (uint32_t)milliseconds);
     }
-    LeaveCriticalSection(&device->lock);
+    host_mutex_unlock(&device->lock);
     return 0;
 }
 
@@ -543,17 +550,22 @@ bool nic_device_init(NicDevice_t *device, uint64_t mac_address) {
         return false;
     }
     memset(device, 0, sizeof(*device));
-    LARGE_INTEGER frequency;
-    if (!QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0) {
+    int64_t frequency = 0;
+    if (!host_monotonic_counter_freq(NULL, &frequency) || frequency <= 0) {
         return false;
     }
-    device->qpc_frequency = (uint64_t)frequency.QuadPart;
+    device->qpc_frequency = (uint64_t)frequency;
     device->mac_address = mac_address & 0xFFFFFFFFFFFFULL;
-    InitializeCriticalSection(&device->lock);
-    InitializeConditionVariable(&device->condition);
-    device->worker_thread = CreateThread(NULL, 0, nic_worker_entry, device, 0, NULL);
-    if (device->worker_thread == NULL) {
-        DeleteCriticalSection(&device->lock);
+    if (!host_mutex_init(&device->lock)) {
+        return false;
+    }
+    if (!host_cond_init(&device->condition)) {
+        host_mutex_destroy(&device->lock);
+        return false;
+    }
+    if (!host_thread_create(&device->worker_thread, nic_worker_entry, device)) {
+        host_cond_destroy(&device->condition);
+        host_mutex_destroy(&device->lock);
         return false;
     }
     return true;
@@ -563,38 +575,35 @@ void nic_device_destroy(NicDevice_t *device) {
     if (device == NULL) {
         return;
     }
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     device->stop = true;
-    WakeConditionVariable(&device->condition);
-    LeaveCriticalSection(&device->lock);
-    if (device->worker_thread != NULL) {
-        WaitForSingleObject(device->worker_thread, INFINITE);
-        CloseHandle(device->worker_thread);
-        device->worker_thread = NULL;
-    }
-    DeleteCriticalSection(&device->lock);
+    host_cond_signal(&device->condition);
+    host_mutex_unlock(&device->lock);
+    host_thread_join(&device->worker_thread);
+    host_cond_destroy(&device->condition);
+    host_mutex_destroy(&device->lock);
 }
 
 void nic_device_set_guest_memory(NicDevice_t *device, const NicGuestMemory_t *memory) {
     if (device == NULL) {
         return;
     }
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     if (memory == NULL) {
         memset(&device->memory, 0, sizeof(device->memory));
     } else {
         device->memory = *memory;
     }
-    LeaveCriticalSection(&device->lock);
+    host_mutex_unlock(&device->lock);
 }
 
 void nic_device_attach_interrupt_controller(NicDevice_t *device, InterruptController_t *controller) {
     if (device == NULL) {
         return;
     }
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     device->interrupt_controller = controller;
-    LeaveCriticalSection(&device->lock);
+    host_mutex_unlock(&device->lock);
 }
 
 static void nic_backend_receive_bridge(void *context, const uint8_t *frame, size_t length) {
@@ -613,7 +622,7 @@ void nic_device_attach_backend(NicDevice_t *device, NicBackend_t *backend) {
     if (backend != NULL && backend->ops != NULL && backend->ops->link_up != NULL) {
         link_up = backend->ops->link_up(backend->context);
     }
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     device->backend = backend;
     device->link_up = link_up;
     if (backend != NULL) {
@@ -622,14 +631,14 @@ void nic_device_attach_backend(NicDevice_t *device, NicBackend_t *backend) {
         backend->link_change = nic_backend_link_bridge;
         backend->link_context = device;
     }
-    LeaveCriticalSection(&device->lock);
+    host_mutex_unlock(&device->lock);
 }
 
 void nic_device_detach_backend(NicDevice_t *device) {
     if (device == NULL) {
         return;
     }
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     NicBackend_t *backend = device->backend;
     device->backend = NULL;
     device->link_up = false;
@@ -639,7 +648,7 @@ void nic_device_detach_backend(NicDevice_t *device) {
         backend->link_change = NULL;
         backend->link_context = NULL;
     }
-    LeaveCriticalSection(&device->lock);
+    host_mutex_unlock(&device->lock);
 }
 
 void nic_device_notify_link(NicDevice_t *device, bool link_up) {
@@ -648,12 +657,12 @@ void nic_device_notify_link(NicDevice_t *device, bool link_up) {
     }
     bool raise_interrupt = false;
     InterruptController_t *controller = NULL;
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     if (device->link_up != link_up) {
         device->link_up = link_up;
         raise_interrupt = nic_request_cause_locked(device, NIC_INT_LSC, &controller);
     }
-    LeaveCriticalSection(&device->lock);
+    host_mutex_unlock(&device->lock);
     if (raise_interrupt && controller != NULL) {
         intc_raise(controller, INTC_LINE_NIC);
     }

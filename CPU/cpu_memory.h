@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #ifndef CPU_MEMORY_H
 #define CPU_MEMORY_H
 
@@ -41,8 +43,12 @@ CPU_ALWAYS_INLINE CPUPageCacheEntry_t *cpu_page_cache_slot(CPU_t *cpu, uint64_t 
 
 CPU_ALWAYS_INLINE bool cpu_data_page_fast(CPU_t *cpu, uint64_t address, uint32_t required, uint8_t **host_out) {
     MMU_t *mmu = &cpu->mmu;
+    if (CPU_UNLIKELY(address > mmu->size || 8ULL > mmu->size - address)) {
+        return false;
+    }
     uint64_t page_number = address >> MMU_PAGE_SHIFT;
     if (CPU_LIKELY(cpu->data_page_key == page_number
+            && cpu->data_page_host != NULL
             && cpu->data_page_version == mmu->region_version
             && (cpu->data_page_allow & required) != 0
             && !cpu_is_user_mode(cpu)
@@ -54,8 +60,9 @@ CPU_ALWAYS_INLINE bool cpu_data_page_fast(CPU_t *cpu, uint64_t address, uint32_t
 }
 
 CPU_ALWAYS_INLINE void cpu_data_page_update(CPU_t *cpu, uint64_t page_number, const CPUPageCacheEntry_t *entry) {
-    if (CPU_UNLIKELY(cpu_page_overlaps_mmio(cpu, page_number))) {
+    if (CPU_UNLIKELY(entry->host == NULL || cpu_page_overlaps_mmio(cpu, page_number))) {
         cpu->data_page_key = CPU_PAGE_KEY_INVALID;
+        cpu->data_page_host = NULL;
         return;
     }
     cpu->data_page_key = page_number;
@@ -66,32 +73,40 @@ CPU_ALWAYS_INLINE void cpu_data_page_update(CPU_t *cpu, uint64_t page_number, co
 
 CPU_ALWAYS_INLINE bool cpu_fetch_u64(CPU_t *cpu, uint64_t address, uint64_t *value) {
     MMU_t *mmu = &cpu->mmu;
+    if (CPU_UNLIKELY(address > mmu->size || 8ULL > mmu->size - address)) {
+        uint64_t fallback = 0;
+        bool ok = cpu_fetch_u64_slow(cpu, address, &fallback);
+        if (ok) {
+            *value = fallback;
+        }
+        return ok;
+    }
     uint64_t page_number = address >> MMU_PAGE_SHIFT;
     if (CPU_LIKELY(cpu->exec_page_key == page_number
+            && cpu->exec_page_host != NULL
             && cpu->exec_page_version == mmu->region_version
             && !cpu_is_user_mode(cpu)
             && cpu_aligned_page_offset(address)
             && !cpu_mmio_range8(cpu, address))) {
-        *value = __atomic_load_n(
-            (const uint64_t *)(const void *)(cpu->exec_page_host + (address & MMU_PAGE_MASK)),
-            __ATOMIC_ACQUIRE
-        );
+        uint64_t v;
+        memcpy(&v, cpu->exec_page_host + (address & MMU_PAGE_MASK), sizeof(v));
+        *value = v;
         return true;
     }
     CPUPageCacheEntry_t *entry = cpu_page_cache_slot(cpu, page_number);
-    if (CPU_LIKELY(entry->key == page_number
-        && entry->perm_version == mmu->region_version
-        && (entry->allow_mask & MMU_PERM_EXECUTE) != 0
-        && !cpu_is_user_mode(cpu)
-        && cpu_aligned_page_offset(address)
-        && !cpu_mmio_range8(cpu, address))) {
+    if (CPU_LIKELY(entry->key == page_number + 1ULL
+            && entry->host != NULL
+            && entry->perm_version == mmu->region_version
+            && (entry->allow_mask & MMU_PERM_EXECUTE) != 0
+            && !cpu_is_user_mode(cpu)
+            && cpu_aligned_page_offset(address)
+            && !cpu_mmio_range8(cpu, address))) {
         cpu->exec_page_key = page_number;
         cpu->exec_page_host = entry->host;
         cpu->exec_page_version = mmu->region_version;
-        *value = __atomic_load_n(
-            (const uint64_t *)(const void *)(entry->host + (address & MMU_PAGE_MASK)),
-            __ATOMIC_ACQUIRE
-        );
+        uint64_t v;
+        memcpy(&v, entry->host + (address & MMU_PAGE_MASK), sizeof(v));
+        *value = v;
         return true;
     }
     uint64_t fallback = 0;
@@ -105,26 +120,33 @@ CPU_ALWAYS_INLINE bool cpu_fetch_u64(CPU_t *cpu, uint64_t address, uint64_t *val
 CPU_ALWAYS_INLINE bool cpu_read_u64(CPU_t *cpu, uint64_t address, uint64_t *value) {
     uint8_t *page = NULL;
     if (CPU_LIKELY(cpu_data_page_fast(cpu, address, MMU_PERM_READ, &page))) {
-        *value = __atomic_load_n(
-            (const uint64_t *)(const void *)(page + (address & MMU_PAGE_MASK)),
-            __ATOMIC_ACQUIRE
-        );
+        uint64_t v;
+        memcpy(&v, page + (address & MMU_PAGE_MASK), sizeof(v));
+        *value = v;
         return true;
     }
     MMU_t *mmu = &cpu->mmu;
+    if (CPU_UNLIKELY(address > mmu->size || 8ULL > mmu->size - address)) {
+        uint64_t fallback = 0;
+        bool ok = cpu_read_u64_slow(cpu, address, &fallback);
+        if (ok) {
+            *value = fallback;
+        }
+        return ok;
+    }
     uint64_t page_number = address >> MMU_PAGE_SHIFT;
     CPUPageCacheEntry_t *entry = cpu_page_cache_slot(cpu, page_number);
     if (CPU_LIKELY(entry->key == page_number + 1ULL
-        && entry->perm_version == mmu->region_version
-        && (entry->allow_mask & MMU_PERM_READ) != 0
-        && !cpu_is_user_mode(cpu)
-        && cpu_aligned_page_offset(address)
-        && !cpu_mmio_range8(cpu, address))) {
+            && entry->host != NULL
+            && entry->perm_version == mmu->region_version
+            && (entry->allow_mask & MMU_PERM_READ) != 0
+            && !cpu_is_user_mode(cpu)
+            && cpu_aligned_page_offset(address)
+            && !cpu_mmio_range8(cpu, address))) {
         cpu_data_page_update(cpu, page_number, entry);
-        *value = __atomic_load_n(
-            (const uint64_t *)(const void *)(entry->host + (address & MMU_PAGE_MASK)),
-            __ATOMIC_ACQUIRE
-        );
+        uint64_t v;
+        memcpy(&v, entry->host + (address & MMU_PAGE_MASK), sizeof(v));
+        *value = v;
         return true;
     }
     uint64_t fallback = 0;
@@ -138,28 +160,24 @@ CPU_ALWAYS_INLINE bool cpu_read_u64(CPU_t *cpu, uint64_t address, uint64_t *valu
 CPU_ALWAYS_INLINE bool cpu_write_u64_internal(CPU_t *cpu, uint64_t address, uint64_t value) {
     uint8_t *page = NULL;
     if (CPU_LIKELY(cpu_data_page_fast(cpu, address, MMU_PERM_WRITE, &page))) {
-        __atomic_store_n(
-            (uint64_t *)(void *)(page + (address & MMU_PAGE_MASK)),
-            value,
-            __ATOMIC_RELEASE
-        );
+        memcpy(page + (address & MMU_PAGE_MASK), &value, sizeof(value));
         return true;
     }
     MMU_t *mmu = &cpu->mmu;
+    if (CPU_UNLIKELY(address > mmu->size || 8ULL > mmu->size - address)) {
+        return cpu_write_u64_slow(cpu, address, value);
+    }
     uint64_t page_number = address >> MMU_PAGE_SHIFT;
     CPUPageCacheEntry_t *entry = cpu_page_cache_slot(cpu, page_number);
     if (CPU_LIKELY(entry->key == page_number + 1ULL
-        && entry->perm_version == mmu->region_version
-        && (entry->allow_mask & MMU_PERM_WRITE) != 0
-        && !cpu_is_user_mode(cpu)
-        && cpu_aligned_page_offset(address)
-        && !cpu_mmio_range8(cpu, address))) {
+            && entry->host != NULL
+            && entry->perm_version == mmu->region_version
+            && (entry->allow_mask & MMU_PERM_WRITE) != 0
+            && !cpu_is_user_mode(cpu)
+            && cpu_aligned_page_offset(address)
+            && !cpu_mmio_range8(cpu, address))) {
         cpu_data_page_update(cpu, page_number, entry);
-        __atomic_store_n(
-            (uint64_t *)(void *)(entry->host + (address & MMU_PAGE_MASK)),
-            value,
-            __ATOMIC_RELEASE
-        );
+        memcpy(entry->host + (address & MMU_PAGE_MASK), &value, sizeof(value));
         return true;
     }
     return cpu_write_u64_slow(cpu, address, value);

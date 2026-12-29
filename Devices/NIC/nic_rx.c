@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./nic_internal.h"
 #include "./nic_proto.h"
 
@@ -83,25 +85,25 @@ void nic_device_receive_frame(NicDevice_t *device, const uint8_t *frame, size_t 
     InterruptController_t *controller = NULL;
     bool raise_interrupt = false;
 
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     NicQueue_t *queue = &device->queues[0];
     if ((device->control & NIC_CTRL_RX_ENABLE) == 0
         || (queue->rx_ctrl & NIC_QUEUE_CTRL_ENABLE) == 0) {
-        LeaveCriticalSection(&device->lock);
+        host_mutex_unlock(&device->lock);
         return;
     }
     if (length < NIC_MIN_WIRE_FRAME || length > NIC_MAX_WIRE_FRAME
         || !nic_fcs_verify(frame, length)) {
         device->statistics[NIC_STAT_RX_ERRORS]++;
         device->statistics[NIC_STAT_RX_DROPPED]++;
-        LeaveCriticalSection(&device->lock);
+        host_mutex_unlock(&device->lock);
         return;
     }
     size_t payload_length = length - 4;
     if (payload_length < NIC_ETHERNET_HEADER_SIZE || payload_length > NIC_MAX_FRAME_PAYLOAD) {
         device->statistics[NIC_STAT_RX_ERRORS]++;
         device->statistics[NIC_STAT_RX_DROPPED]++;
-        LeaveCriticalSection(&device->lock);
+        host_mutex_unlock(&device->lock);
         return;
     }
     memcpy(payload, frame, payload_length);
@@ -114,7 +116,7 @@ void nic_device_receive_frame(NicDevice_t *device, const uint8_t *frame, size_t 
         if (payload_length < NIC_ETHERNET_HEADER_SIZE + 4) {
             device->statistics[NIC_STAT_RX_ERRORS]++;
             device->statistics[NIC_STAT_RX_DROPPED]++;
-            LeaveCriticalSection(&device->lock);
+            host_mutex_unlock(&device->lock);
             return;
         }
         has_vlan = true;
@@ -125,7 +127,7 @@ void nic_device_receive_frame(NicDevice_t *device, const uint8_t *frame, size_t 
     if ((device->control & NIC_CTRL_VLAN_FILTER) != 0
         && (device->vlan_filter[vlan_id / 64U] & (1ULL << (vlan_id % 64U))) == 0) {
         device->statistics[NIC_STAT_RX_DROPPED]++;
-        LeaveCriticalSection(&device->lock);
+        host_mutex_unlock(&device->lock);
         return;
     }
     if (has_vlan && (device->control & NIC_CTRL_VLAN_STRIP) != 0) {
@@ -140,7 +142,7 @@ void nic_device_receive_frame(NicDevice_t *device, const uint8_t *frame, size_t 
     bool is_multicast = false;
     if (!nic_rx_destination_passes_locked(device, destination, &is_broadcast, &is_multicast)) {
         device->statistics[NIC_STAT_RX_DROPPED]++;
-        LeaveCriticalSection(&device->lock);
+        host_mutex_unlock(&device->lock);
         return;
     }
 
@@ -165,7 +167,7 @@ void nic_device_receive_frame(NicDevice_t *device, const uint8_t *frame, size_t 
         device->statistics[NIC_STAT_RX_ERRORS]++;
         device->statistics[NIC_STAT_RX_DROPPED]++;
         raise_interrupt = nic_request_cause_locked(device, NIC_INT_EERR, &controller);
-        LeaveCriticalSection(&device->lock);
+        host_mutex_unlock(&device->lock);
         if (raise_interrupt && controller != NULL) {
             intc_raise(controller, INTC_LINE_NIC);
         }
@@ -176,7 +178,7 @@ void nic_device_receive_frame(NicDevice_t *device, const uint8_t *frame, size_t 
         device->statistics[NIC_STAT_RX_ERRORS]++;
         device->statistics[NIC_STAT_RX_DROPPED]++;
         raise_interrupt = nic_request_cause_locked(device, NIC_INT_EERR, &controller);
-        LeaveCriticalSection(&device->lock);
+        host_mutex_unlock(&device->lock);
         if (raise_interrupt && controller != NULL) {
             intc_raise(controller, INTC_LINE_NIC);
         }
@@ -187,7 +189,7 @@ void nic_device_receive_frame(NicDevice_t *device, const uint8_t *frame, size_t 
     if (needed > available) {
         device->statistics[NIC_STAT_RX_DROPPED]++;
         raise_interrupt = nic_request_cause_locked(device, NIC_INT_QUEUE_RXO(0), &controller);
-        LeaveCriticalSection(&device->lock);
+        host_mutex_unlock(&device->lock);
         if (raise_interrupt && controller != NULL) {
             intc_raise(controller, INTC_LINE_NIC);
         }
@@ -223,7 +225,7 @@ void nic_device_receive_frame(NicDevice_t *device, const uint8_t *frame, size_t 
         device->statistics[NIC_STAT_RX_ERRORS]++;
         device->statistics[NIC_STAT_RX_DROPPED]++;
         raise_interrupt = nic_request_cause_locked(device, NIC_INT_EERR, &controller);
-        LeaveCriticalSection(&device->lock);
+        host_mutex_unlock(&device->lock);
         if (raise_interrupt && controller != NULL) {
             intc_raise(controller, INTC_LINE_NIC);
         }
@@ -272,7 +274,7 @@ void nic_device_receive_frame(NicDevice_t *device, const uint8_t *frame, size_t 
         device->statistics[NIC_STAT_RX_ERRORS]++;
         device->statistics[NIC_STAT_RX_DROPPED]++;
         raise_interrupt = nic_request_cause_locked(device, NIC_INT_EERR, &controller);
-        LeaveCriticalSection(&device->lock);
+        host_mutex_unlock(&device->lock);
         if (raise_interrupt && controller != NULL) {
             intc_raise(controller, INTC_LINE_NIC);
         }
@@ -290,7 +292,7 @@ void nic_device_receive_frame(NicDevice_t *device, const uint8_t *frame, size_t 
         device->statistics[NIC_STAT_RX_UNICAST]++;
     }
     raise_interrupt = nic_request_cause_locked(device, NIC_INT_QUEUE_RX(0), &controller);
-    LeaveCriticalSection(&device->lock);
+    host_mutex_unlock(&device->lock);
     if (raise_interrupt && controller != NULL) {
         intc_raise(controller, INTC_LINE_NIC);
     }

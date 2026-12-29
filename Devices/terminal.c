@@ -1,8 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./terminal.h"
 
 #include <stdio.h>
 #include <string.h>
-#include <windows.h>
+#include "../Image/host_platform.h"
+#ifndef _WIN32
+#include <sys/ioctl.h>
+#endif
 
 
 static void terminal_host_stdout_write(void *context, const uint8_t *bytes, size_t length) {
@@ -18,6 +23,7 @@ static bool terminal_host_stdout_size(void *context, uint16_t *rows, uint16_t *c
     if (rows == NULL || columns == NULL) {
         return false;
     }
+#ifdef _WIN32
     HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
     if (output == NULL || output == INVALID_HANDLE_VALUE) {
         return false;
@@ -35,6 +41,15 @@ static bool terminal_host_stdout_size(void *context, uint16_t *rows, uint16_t *c
     *rows = (uint16_t)visible_rows;
     *columns = (uint16_t)visible_columns;
     return true;
+#else
+    struct winsize ws;
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) != 0 || ws.ws_row == 0 || ws.ws_col == 0) {
+        return false;
+    }
+    *rows = ws.ws_row;
+    *columns = ws.ws_col;
+    return true;
+#endif
 }
 
 Terminal_t terminal_host_stdout(void) {

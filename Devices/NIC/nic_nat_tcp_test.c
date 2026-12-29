@@ -1,40 +1,47 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./nic_nat_test_support.h"
 
 struct TcpEchoServer {
     SOCKET listener;
-    HANDLE thread;
-    volatile LONG stop;
+    host_thread_t thread;
+    volatile host_atomic_i32_t stop;
 };
 typedef struct TcpEchoServer TcpEchoServer_t;
 
-static DWORD WINAPI tcp_echo_server_thread(LPVOID argument) {
+#ifdef _WIN32
+static DWORD WINAPI tcp_echo_server_thread(LPVOID argument)
+#else
+static void *tcp_echo_server_thread(void *argument)
+#endif
+{
     TcpEchoServer_t *server = (TcpEchoServer_t *)argument;
-    while (InterlockedCompareExchange(&server->stop, 0, 0) == 0) {
+    while (host_atomic_load_i32(&server->stop) == 0) {
         fd_set read_set;
         FD_ZERO(&read_set);
         FD_SET(server->listener, &read_set);
         struct timeval timeout = { 0, 100000 };
-        int ready = select(0, &read_set, NULL, NULL, &timeout);
+        int ready = host_net_select((int)server->listener + 1, &read_set, NULL, NULL, &timeout);
         if (ready <= 0) {
             continue;
         }
         struct sockaddr_in peer;
-        int peer_length = (int)sizeof(peer);
+        host_socklen_t peer_length = (host_socklen_t)sizeof(peer);
         SOCKET client = accept(server->listener, (struct sockaddr *)&peer, &peer_length);
         if (client == INVALID_SOCKET) {
             continue;
         }
-        while (InterlockedCompareExchange(&server->stop, 0, 0) == 0) {
+        while (host_atomic_load_i32(&server->stop) == 0) {
             fd_set client_set;
             FD_ZERO(&client_set);
             FD_SET(client, &client_set);
             struct timeval client_timeout = { 0, 100000 };
-            int client_ready = select(0, &client_set, NULL, NULL, &client_timeout);
+            int client_ready = host_net_select((int)client + 1, &client_set, NULL, NULL, &client_timeout);
             if (client_ready <= 0) {
                 continue;
             }
             char buffer[4096];
-            int received = recv(client, buffer, (int)sizeof(buffer), 0);
+            int received = (int)recv(client, buffer, (int)sizeof(buffer), 0);
             if (received <= 0) {
                 break;
             }
@@ -52,25 +59,20 @@ static bool start_echo_server(TcpEchoServer_t *server, uint16_t *port_out) {
         return false;
     }
     struct sockaddr_in address = nat_sockaddr(NAT_LOOPBACK_IP, 0);
-    if (bind(server->listener, (const struct sockaddr *)&address, (int)sizeof(address)) != 0
+    if (bind(server->listener, (const struct sockaddr *)&address, (host_socklen_t)sizeof(address)) != 0
         || listen(server->listener, 4) != 0) {
         closesocket(server->listener);
         return false;
     }
-    int length = (int)sizeof(address);
+    host_socklen_t length = (host_socklen_t)sizeof(address);
     getsockname(server->listener, (struct sockaddr *)&address, &length);
     *port_out = nat_sockaddr_port(&address);
-    server->thread = CreateThread(NULL, 0, tcp_echo_server_thread, server, 0, NULL);
-    return server->thread != NULL;
+    return host_thread_create(&server->thread, tcp_echo_server_thread, server);
 }
 
 static void stop_echo_server(TcpEchoServer_t *server) {
-    InterlockedExchange(&server->stop, 1);
-    if (server->thread != NULL) {
-        WaitForSingleObject(server->thread, INFINITE);
-        CloseHandle(server->thread);
-        server->thread = NULL;
-    }
+    host_atomic_store_i32(&server->stop, 1);
+    host_thread_join(&server->thread);
     if (server->listener != INVALID_SOCKET) {
         closesocket(server->listener);
         server->listener = INVALID_SOCKET;
@@ -90,9 +92,9 @@ static bool wait_tcp_frame(
     struct ParsedTcpFrame *output
 ) {
     uint8_t frame[1600];
-    uint64_t deadline = GetTickCount64() + (uint64_t)timeout_ms;
+    uint64_t deadline = nat_now_ms() + (uint64_t)timeout_ms;
     for (;;) {
-        uint64_t now = GetTickCount64();
+        uint64_t now = nat_now_ms();
         if (now >= deadline) {
             return false;
         }
@@ -130,9 +132,9 @@ static bool wait_tcp_matching(
     int timeout_ms,
     struct ParsedTcpFrame *output
 ) {
-    uint64_t deadline = GetTickCount64() + (uint64_t)timeout_ms;
+    uint64_t deadline = nat_now_ms() + (uint64_t)timeout_ms;
     for (;;) {
-        uint64_t now = GetTickCount64();
+        uint64_t now = nat_now_ms();
         if (now >= deadline) {
             return false;
         }
@@ -153,9 +155,9 @@ static bool wait_tcp_data(
     int timeout_ms,
     struct ParsedTcpFrame *output
 ) {
-    uint64_t deadline = GetTickCount64() + (uint64_t)timeout_ms;
+    uint64_t deadline = nat_now_ms() + (uint64_t)timeout_ms;
     for (;;) {
-        uint64_t now = GetTickCount64();
+        uint64_t now = nat_now_ms();
         if (now >= deadline) {
             return false;
         }
@@ -175,9 +177,9 @@ static bool wait_tcp_fin(
     int timeout_ms,
     struct ParsedTcpFrame *output
 ) {
-    uint64_t deadline = GetTickCount64() + (uint64_t)timeout_ms;
+    uint64_t deadline = nat_now_ms() + (uint64_t)timeout_ms;
     for (;;) {
-        uint64_t now = GetTickCount64();
+        uint64_t now = nat_now_ms();
         if (now >= deadline) {
             return false;
         }
@@ -275,9 +277,9 @@ int nic_nat_run_tcp_test(void) {
         uint8_t big_received[2800];
         size_t big_received_length = 0;
         bool big_ok = true;
-        uint64_t deadline = GetTickCount64() + 2500;
+        uint64_t deadline = nat_now_ms() + 2500;
         while (big_received_length < sizeof(big)) {
-            uint64_t now = GetTickCount64();
+            uint64_t now = nat_now_ms();
             if (now >= deadline
                 || !wait_tcp_frame(&state, (int)(deadline - now), &parsed)
                 || parsed.tcp.source_port != echo_port || parsed.tcp.destination_port != 40000) {
@@ -333,18 +335,17 @@ int nic_nat_run_tcp_test(void) {
     SOCKET host_client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     struct sockaddr_in listener_address = nat_sockaddr(NAT_LOOPBACK_IP, inbound_port);
     bool connected = host_client != INVALID_SOCKET
-        && connect(host_client, (const struct sockaddr *)&listener_address, (int)sizeof(listener_address)) == 0;
+        && connect(host_client, (const struct sockaddr *)&listener_address, (host_socklen_t)sizeof(listener_address)) == 0;
     nic_nat_test_check(connected, "host client connects to inbound TCP port mapping");
     if (connected) {
-        DWORD timeout_ms = 2000;
-        setsockopt(host_client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout_ms, sizeof(timeout_ms));
+        host_net_set_recv_timeout_ms(host_client, 2000);
         got = false;
         uint16_t guest_port_remote = 0;
         uint32_t nat_inbound_sequence = 0;
         uint32_t guest_inbound_sequence = 5000;
-        uint64_t deadline = GetTickCount64() + 2000;
-        while (GetTickCount64() < deadline) {
-            if (!wait_tcp_frame(&state, (int)(deadline - GetTickCount64()), &parsed)) {
+        uint64_t deadline = nat_now_ms() + 2000;
+        while (nat_now_ms() < deadline) {
+            if (!wait_tcp_frame(&state, (int)(deadline - nat_now_ms()), &parsed)) {
                 break;
             }
             if (parsed.tcp.destination_port == 8080 && (parsed.tcp.flags & NAT_TCP_FLAG_SYN) != 0

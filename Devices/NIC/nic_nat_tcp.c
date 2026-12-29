@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./nic_nat_internal.h"
 
 #include <string.h>
@@ -5,10 +7,10 @@
 static const uint8_t nat_tcp_mss_option[4] = { 2, 4, 0x05, 0xB4 };
 
 static uint32_t nat_alloc_isn(NatContext_t *context) {
-    if (context->tcp_isn_counter == 0) {
-        InterlockedExchange(&context->tcp_isn_counter, (LONG)(nat_now_ms() * 131U + 0x12345U));
+    if (host_atomic_load_i32(&context->tcp_isn_counter) == 0) {
+        host_atomic_store_i32(&context->tcp_isn_counter, (int32_t)(nat_now_ms() * 131U + 0x12345U));
     }
-    return (uint32_t)InterlockedExchangeAdd(&context->tcp_isn_counter, 0x00010001);
+    return (uint32_t)host_atomic_add_i32(&context->tcp_isn_counter, 0x00010001);
 }
 
 static uint16_t nat_tcp_advertised_window(const NatTcpFlow_t *flow) {
@@ -212,8 +214,8 @@ static bool nat_tcp_flush_to_host(NatContext_t *context, NatTcpFlow_t *flow, uin
             flow->to_host_length -= (size_t)sent;
             nat_tcp_touch(flow, now);
         } else {
-            int error = WSAGetLastError();
-            if (error == WSAEWOULDBLOCK || error == WSAEINTR) {
+            int error = host_net_last_error();
+            if (host_net_error_is_wouldblock(error)) {
                 break;
             }
             return false;
@@ -250,8 +252,8 @@ static bool nat_tcp_connect_host(NatContext_t *context, NatTcpFlow_t *flow, uint
         flow->host_connected = true;
         flow->host_connecting = false;
     } else {
-        int error = WSAGetLastError();
-        if (error == WSAEWOULDBLOCK || error == WSAEINPROGRESS) {
+        int error = host_net_last_error();
+        if (host_net_error_is_inprogress(error)) {
             flow->host_connecting = true;
             flow->host_connected = false;
             flow->connect_start_ms = now;
@@ -549,8 +551,8 @@ static void nat_tcp_process_host_read(NatContext_t *context, NatTcpFlow_t *flow,
             nat_tcp_flush_to_guest(context, flow, now);
             break;
         } else {
-            int error = WSAGetLastError();
-            if (error == WSAEWOULDBLOCK || error == WSAEINTR) {
+            int error = host_net_last_error();
+            if (host_net_error_is_wouldblock(error)) {
                 break;
             }
             nat_tcp_abort(context, flow, true);
@@ -572,28 +574,28 @@ bool nat_open_tcp_listener(
         SOCKET socket_handle = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (socket_handle == INVALID_SOCKET) {
             if (last_error != NULL) {
-                *last_error = WSAGetLastError();
+                *last_error = host_net_last_error();
             }
             return false;
         }
         struct sockaddr_in address = nat_sockaddr(0, mapping->host_port);
         if (bind(socket_handle, (const struct sockaddr *)&address, sizeof(address)) != 0) {
             if (last_error != NULL) {
-                *last_error = WSAGetLastError();
+                *last_error = host_net_last_error();
             }
             closesocket(socket_handle);
             return false;
         }
         if (listen(socket_handle, SOMAXCONN) != 0) {
             if (last_error != NULL) {
-                *last_error = WSAGetLastError();
+                *last_error = host_net_last_error();
             }
             closesocket(socket_handle);
             return false;
         }
         if (!nat_set_nonblocking(socket_handle)) {
             if (last_error != NULL) {
-                *last_error = WSAGetLastError();
+                *last_error = host_net_last_error();
             }
             closesocket(socket_handle);
             return false;
@@ -657,7 +659,7 @@ void nat_process_tcp_sockets(
         }
         for (;;) {
             struct sockaddr_in peer;
-            int peer_length = (int)sizeof(peer);
+            host_socklen_t peer_length = (host_socklen_t)sizeof(peer);
             SOCKET accepted = accept(
                 listener->socket,
                 (struct sockaddr *)&peer,
@@ -686,8 +688,12 @@ void nat_process_tcp_sockets(
         if (flow->host_connecting) {
             if (FD_ISSET(flow->host_socket, write_set) || FD_ISSET(flow->host_socket, except_set)) {
                 int error = 0;
-                int length = (int)sizeof(error);
+                host_socklen_t length = (host_socklen_t)sizeof(error);
+#ifdef _WIN32
                 getsockopt(flow->host_socket, SOL_SOCKET, SO_ERROR, (char *)&error, &length);
+#else
+                getsockopt(flow->host_socket, SOL_SOCKET, SO_ERROR, &error, &length);
+#endif
                 if (error != 0) {
                     nat_tcp_abort(context, flow, true);
                     continue;
@@ -720,8 +726,12 @@ void nat_process_tcp_sockets(
             }
             if (FD_ISSET(flow->host_socket, except_set)) {
                 int error = 0;
-                int length = (int)sizeof(error);
+                host_socklen_t length = (host_socklen_t)sizeof(error);
+#ifdef _WIN32
                 getsockopt(flow->host_socket, SOL_SOCKET, SO_ERROR, (char *)&error, &length);
+#else
+                getsockopt(flow->host_socket, SOL_SOCKET, SO_ERROR, &error, &length);
+#endif
                 if (error != 0) {
                     nat_tcp_abort(context, flow, true);
                 }

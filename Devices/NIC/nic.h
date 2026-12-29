@@ -1,10 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #ifndef NIC_H
 #define NIC_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
-#include <windows.h>
+#include "../../Image/host_platform.h"
 #include "../mmio.h"
 #include "../interrupt_controller.h"
 #include "./nic_backend.h"
@@ -152,9 +154,9 @@ struct NicQueue {
 typedef struct NicQueue NicQueue_t;
 
 struct NicDevice {
-    CRITICAL_SECTION lock;
-    CONDITION_VARIABLE condition;
-    HANDLE worker_thread;
+    host_mutex_t lock;
+    host_cond_t condition;
+    host_thread_t worker_thread;
     bool stop;
 
     NicGuestMemory_t memory;

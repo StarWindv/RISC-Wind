@@ -35,6 +35,7 @@ def main():
     environment["WIND_WINDASM"] = arguments.windasm
     environment["WIND_WINDLD"] = arguments.windld
     environment["WDOS_MKIMAGE"] = arguments.wdos_mkimage
+    environment["WIND_EMULATOR"] = arguments.emulator
     if arguments.clang_resource_dir:
         environment["WIND_CLANG_RESOURCE_DIR"] = arguments.clang_resource_dir
 
@@ -61,6 +62,8 @@ def main():
         "WIND_LLVM_WINDLLC": arguments.windllc,
         "WIND_WINDASM": arguments.windasm,
         "WIND_WINDLD": arguments.windld,
+        "WDOS_MKIMAGE": arguments.wdos_mkimage,
+        "WIND_EMULATOR": arguments.emulator,
     })
     if arguments.clang_resource_dir:
         os.environ["WIND_CLANG_RESOURCE_DIR"] = arguments.clang_resource_dir

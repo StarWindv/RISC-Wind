@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./cpu.h"
 #include "./cpu_system.h"
 
@@ -11,6 +13,9 @@ bool cpu_init_with_memory(CPU_t *cpu, uint64_t memory_size, uint64_t reset_vecto
     memset(cpu, 0, sizeof(CPU_t));
     cpu->exec_page_key = CPU_PAGE_KEY_INVALID;
     cpu->data_page_key = CPU_PAGE_KEY_INVALID;
+    for (size_t index = 0; index < CPU_DECODED_CACHE_SLOTS; index++) {
+        cpu->decoded_cache[index].page_number = CPU_PAGE_KEY_INVALID;
+    }
     if (!mmu_init(&cpu->mmu, memory_size)) {
         return false;
     }
@@ -47,6 +52,13 @@ void cpu_destroy(CPU_t *cpu) {
     cpu->data_page_allow = 0;
     memset(cpu->page_cache, 0, sizeof(cpu->page_cache));
     memset(cpu->perm_cache, 0, sizeof(cpu->perm_cache));
+    for (size_t index = 0; index < CPU_DECODED_CACHE_SLOTS; index++) {
+        free(cpu->decoded_cache[index].entries);
+        cpu->decoded_cache[index].entries = NULL;
+        cpu->decoded_cache[index].page_number = CPU_PAGE_KEY_INVALID;
+        cpu->decoded_cache[index].perm_version = 0;
+        cpu->decoded_cache[index].host = NULL;
+    }
 }
 
 void reset_cpu(CPU_t *cpu, uint64_t reset_vector) {
@@ -54,6 +66,18 @@ void reset_cpu(CPU_t *cpu, uint64_t reset_vector) {
         cpu->reg_s[index] = 0;
     }
     cpu->reg_s[NIP] = reset_vector;
+    cpu->exec_page_key = CPU_PAGE_KEY_INVALID;
+    cpu->exec_page_host = NULL;
+    cpu->exec_page_version = 0;
+    cpu->data_page_key = CPU_PAGE_KEY_INVALID;
+    cpu->data_page_host = NULL;
+    cpu->data_page_version = 0;
+    cpu->data_page_allow = 0;
+    for (size_t index = 0; index < CPU_DECODED_CACHE_SLOTS; index++) {
+        cpu->decoded_cache[index].page_number = CPU_PAGE_KEY_INVALID;
+        cpu->decoded_cache[index].perm_version = 0;
+        cpu->decoded_cache[index].host = NULL;
+    }
     cpu->is_halt = false;
     cpu->is_waiting = false;
     cpu->is_fault = false;
@@ -117,4 +141,3 @@ bool cpu_has_pending_interrupt(const CPU_t *cpu) {
     uint32_t line = 0;
     return intc_get_pending_line(cpu->interrupt_controller, &line);
 }
-

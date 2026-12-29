@@ -1,5 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Modified for POSIX/macOS host support (2026); see NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# Modified for POSIX/macOS host support (2026); see NOTICE.
 cmake_minimum_required(VERSION 3.20)
-project(WindLLVM CXX)
+project(WindLLVM C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -107,9 +111,19 @@ set(WIND_LLVM_COMPONENTS
   LLVMSupport
   LLVMDemangle
 )
-set(LLVM_LIBS "")
-foreach(lib ${WIND_LLVM_COMPONENTS})
-  list(APPEND LLVM_LIBS "${LLVM_LIBRARY_DIR}/${lib}.lib")
-endforeach()
-target_link_libraries(windllc-llvm PRIVATE ${LLVM_LIBS}
-  psapi shell32 ole32 uuid advapi32 ws2_32)
+if(WIN32)
+  set(LLVM_LIBS "")
+  foreach(lib ${WIND_LLVM_COMPONENTS})
+    list(APPEND LLVM_LIBS "${LLVM_LIBRARY_DIR}/${lib}.lib")
+  endforeach()
+  target_link_libraries(windllc-llvm PRIVATE ${LLVM_LIBS}
+    psapi shell32 ole32 uuid advapi32 ws2_32)
+else()
+  llvm_map_components_to_libnames(LLVM_LIBS
+    asmprinter selectiondag codegen target scalaropts instcombine
+    aggressiveinstcombine objcarcopts transformutils codegentypes bitwriter
+    analysis profiledata symbolize debuginfodwarf debuginfomsf debuginfopdb
+    debuginfobtf object textapi mcparser mc debuginfocodeview bitreader
+    core remarks bitstreamreader binaryformat targetparser support demangle)
+  target_link_libraries(windllc-llvm PRIVATE ${LLVM_LIBS})
+endif()

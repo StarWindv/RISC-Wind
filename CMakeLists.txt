@@ -1,9 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Modified for POSIX/macOS host support (2026); see NOTICE.
 cmake_minimum_required(VERSION 4.4)
 project(CPUEmulator C)
 
 set(CMAKE_C_STANDARD 23)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(LLVM_ROOT "" CACHE PATH "LLVM 18 installation prefix (optional)")
 option(WIND_ENABLE_JIT "Enable optional x86-64 copy-patch JIT backend for the emulator" OFF)
@@ -22,8 +25,8 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang" OR CMAKE_C_COMPILER_ID STREQUAL "GNU")
     add_compile_options(-Wall -Wextra -Wpedantic)
     if(CMAKE_C_COMPILER_ID MATCHES "Clang")
         add_compile_options(-Wno-gnu-binary-literal)
-        set(LLVM_RESOURCE_DIR "" CACHE PATH "Clang resource directory (optional; defaults to a directory under LLVM_ROOT when set)")
-        if(NOT LLVM_RESOURCE_DIR AND LLVM_ROOT)
+        set(LLVM_RESOURCE_DIR "" CACHE PATH "Clang resource directory (optional; auto-derived from LLVM_ROOT on non-Apple Clang)")
+        if(NOT LLVM_RESOURCE_DIR AND LLVM_ROOT AND NOT APPLE)
             file(GLOB _WIND_CLANG_RESOURCE_DIRS LIST_DIRECTORIES true "${LLVM_ROOT}/lib/clang/*")
             if(_WIND_CLANG_RESOURCE_DIRS)
                 list(SORT _WIND_CLANG_RESOURCE_DIRS)
@@ -40,6 +43,15 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
+find_package(Threads REQUIRED)
+
+if(UNIX AND NOT WIN32)
+    add_compile_definitions(_POSIX_C_SOURCE=200809L)
+    if(APPLE)
+        add_compile_definitions(_DARWIN_C_SOURCE)
+    endif()
+endif()
+
 add_library(devices STATIC
     Devices/mmio.c
     Devices/terminal.c
@@ -51,6 +63,7 @@ add_library(devices STATIC
     Devices/NIC/nic_rx.c
     Devices/NIC/nic_proto.c
 )
+target_link_libraries(devices PUBLIC Threads::Threads)
 
 add_library(nic_backends STATIC
     Devices/NIC/nic_backend.c
@@ -62,7 +75,11 @@ add_library(nic_backends STATIC
     Devices/NIC/nic_nat_tcp.c
     Devices/NIC/nic_nat_icmp.c
 )
-target_link_libraries(nic_backends PUBLIC devices ws2_32 iphlpapi)
+if(WIN32)
+    target_link_libraries(nic_backends PUBLIC devices ws2_32 iphlpapi)
+else()
+    target_link_libraries(nic_backends PUBLIC devices Threads::Threads)
+endif()
 
 add_library(image_support STATIC
     Image/image_file.c
@@ -248,13 +265,17 @@ if(DEFINED ENV{LLVM_ROOT})
 endif()
 find_path(LLVM_C_INCLUDE_DIR NAMES llvm-c/Core.h
     HINTS ${_WIND_LLVM_HINTS} PATH_SUFFIXES include)
-find_library(LLVM_C_LIBRARY NAMES LLVM-C LLVM-C.lib
+find_library(LLVM_C_LIBRARY NAMES LLVM-C LLVM-C.lib LLVM LLVM.lib
     HINTS ${_WIND_LLVM_HINTS} PATH_SUFFIXES lib lib64 bin)
 find_program(LLVM_C_DLL NAMES LLVM-C.dll
     HINTS ${_WIND_LLVM_HINTS} PATH_SUFFIXES bin)
 find_program(WIND_CLANG NAMES clang clang.exe
     HINTS ${_WIND_LLVM_HINTS} PATH_SUFFIXES bin)
-set(WIND_LLVM_WINDLLC "${CMAKE_SOURCE_DIR}/Compiler/llvm/build/windllc-llvm.exe" CACHE FILEPATH "Out-of-tree LLVM Wind target driver")
+set(_WIND_LLVM_WINDLLC_DEFAULT "${CMAKE_SOURCE_DIR}/Compiler/llvm/build/windllc-llvm${CMAKE_EXECUTABLE_SUFFIX}")
+if(NOT EXISTS "${_WIND_LLVM_WINDLLC_DEFAULT}" AND WIN32 AND EXISTS "${CMAKE_SOURCE_DIR}/Compiler/llvm/build/windllc-llvm.exe")
+    set(_WIND_LLVM_WINDLLC_DEFAULT "${CMAKE_SOURCE_DIR}/Compiler/llvm/build/windllc-llvm.exe")
+endif()
+set(WIND_LLVM_WINDLLC "${_WIND_LLVM_WINDLLC_DEFAULT}" CACHE FILEPATH "Out-of-tree LLVM Wind target driver")
 if(EXISTS "${LLVM_C_INCLUDE_DIR}/llvm-c/Core.h" AND EXISTS "${LLVM_C_LIBRARY}")
     add_executable(windllc
         Compiler/windllc.c
@@ -264,6 +285,9 @@ if(EXISTS "${LLVM_C_INCLUDE_DIR}/llvm-c/Core.h" AND EXISTS "${LLVM_C_LIBRARY}")
     )
     target_include_directories(windllc PRIVATE "${LLVM_C_INCLUDE_DIR}")
     target_link_libraries(windllc PRIVATE "${LLVM_C_LIBRARY}")
+    if(UNIX AND NOT WIN32)
+        target_link_libraries(windllc PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+    endif()
     if(EXISTS "${LLVM_C_DLL}")
         add_custom_command(TARGET windllc POST_BUILD
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${LLVM_C_DLL}" "$<TARGET_FILE_DIR:windllc>"
@@ -388,6 +412,7 @@ if(WIND_GUEST_PYTHON AND WIND_CLANG AND EXISTS "${WIND_LLVM_WINDLLC}")
         --windasm "$<TARGET_FILE:windasm>"
         --windld "$<TARGET_FILE:windld>"
         --emulator "$<TARGET_FILE:emulator>"
+        --wdos-mkimage "$<TARGET_FILE:wdos_mkimage>"
     )
     if(EXISTS "${CMAKE_SOURCE_DIR}/.repos/lua/onelua.c")
         add_test(NAME wdos_lua_socket_test COMMAND "${WIND_GUEST_PYTHON}"

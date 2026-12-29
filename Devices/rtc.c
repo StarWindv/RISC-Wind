@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./rtc.h"
 
 #include <string.h>
@@ -10,19 +12,20 @@
 
 static int64_t rtc_host_counter(void *context) {
     (void)context;
-    LARGE_INTEGER counter;
-    QueryPerformanceCounter(&counter);
-    return (int64_t)counter.QuadPart;
+    int64_t counter = 0;
+    host_monotonic_counter_freq(&counter, NULL);
+    return counter;
 }
 
 static int64_t rtc_host_frequency(void *context) {
     (void)context;
-    LARGE_INTEGER frequency;
-    QueryPerformanceFrequency(&frequency);
-    return (int64_t)frequency.QuadPart;
+    int64_t frequency = 0;
+    host_monotonic_counter_freq(NULL, &frequency);
+    return frequency;
 }
 
 static uint64_t rtc_unix_time_100ns(void) {
+#ifdef _WIN32
     FILETIME file_time;
     GetSystemTimePreciseAsFileTime(&file_time);
     uint64_t ticks = ((uint64_t)file_time.dwHighDateTime << 32) | (uint64_t)file_time.dwLowDateTime;
@@ -30,6 +33,9 @@ static uint64_t rtc_unix_time_100ns(void) {
         return 0;
     }
     return ticks - RTC_FILETIME_UNIX_EPOCH;
+#else
+    return host_realtime_ns_now() / 100ULL;
+#endif
 }
 
 static void rtc_now_locked(const RtcDevice_t *device, uint64_t *seconds, uint64_t *fraction_ns) {
@@ -112,19 +118,21 @@ static void rtc_refresh_last_locked(RtcDevice_t *device) {
     }
 }
 
-static DWORD rtc_next_timeout_ms_locked(const RtcDevice_t *device) {
+#define RTC_TIMEOUT_INFINITE 0xFFFFFFFFU
+
+static uint32_t rtc_next_timeout_ms_locked(const RtcDevice_t *device) {
     if (!device->enabled) {
-        return INFINITE;
+        return RTC_TIMEOUT_INFINITE;
     }
     uint64_t current = 0;
     uint64_t fraction = 0;
     rtc_now_locked(device, &current, &fraction);
     if (current == device->match_value) {
-        return device->in_match ? INFINITE : 0;
+        return device->in_match ? RTC_TIMEOUT_INFINITE : 0;
     }
     uint64_t delta = device->match_value - current;
     if (delta == 0 || delta - 1 > RTC_MAX_TIMER_SECONDS) {
-        return INFINITE;
+        return RTC_TIMEOUT_INFINITE;
     }
     uint64_t next_tick_ns = RTC_NANOS_PER_SECOND - fraction;
     uint64_t total_ns = next_tick_ns + (delta - 1) * RTC_NANOS_PER_SECOND;
@@ -133,9 +141,9 @@ static DWORD rtc_next_timeout_ms_locked(const RtcDevice_t *device) {
         timeout_ms = 1;
     }
     if (timeout_ms > RTC_MAX_TIMEOUT_MS) {
-        timeout_ms = (DWORD)RTC_MAX_TIMEOUT_MS;
+        timeout_ms = RTC_MAX_TIMEOUT_MS;
     }
-    return (DWORD)timeout_ms;
+    return (uint32_t)timeout_ms;
 }
 
 static InterruptController_t *rtc_take_irq_target_locked(RtcDevice_t *device, bool fired) {
@@ -144,7 +152,7 @@ static InterruptController_t *rtc_take_irq_target_locked(RtcDevice_t *device, bo
 
 static bool rtc_mmio_read(void *context, uint64_t offset, uint64_t *value) {
     RtcDevice_t *device = (RtcDevice_t *)context;
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     bool result = true;
     bool fired = false;
     switch (offset) {
@@ -184,7 +192,7 @@ static bool rtc_mmio_read(void *context, uint64_t offset, uint64_t *value) {
             break;
     }
     InterruptController_t *controller = rtc_take_irq_target_locked(device, fired);
-    LeaveCriticalSection(&device->lock);
+    host_mutex_unlock(&device->lock);
     if (controller != NULL) {
         intc_raise(controller, INTC_LINE_RTC);
     }
@@ -193,7 +201,7 @@ static bool rtc_mmio_read(void *context, uint64_t offset, uint64_t *value) {
 
 static bool rtc_mmio_write(void *context, uint64_t offset, uint64_t value) {
     RtcDevice_t *device = (RtcDevice_t *)context;
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     bool result = true;
     bool fired = false;
     bool wake = false;
@@ -265,19 +273,24 @@ static bool rtc_mmio_write(void *context, uint64_t offset, uint64_t value) {
             break;
     }
     if (wake) {
-        WakeConditionVariable(&device->condition);
+        host_cond_signal(&device->condition);
     }
     InterruptController_t *controller = rtc_take_irq_target_locked(device, fired);
-    LeaveCriticalSection(&device->lock);
+    host_mutex_unlock(&device->lock);
     if (controller != NULL) {
         intc_raise(controller, INTC_LINE_RTC);
     }
     return result;
 }
 
-static DWORD WINAPI rtc_worker_entry(LPVOID argument) {
+#ifdef _WIN32
+static DWORD WINAPI rtc_worker_entry(LPVOID argument)
+#else
+static void *rtc_worker_entry(void *argument)
+#endif
+{
     RtcDevice_t *device = (RtcDevice_t *)argument;
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     for (;;) {
         if (device->stop) {
             break;
@@ -285,20 +298,24 @@ static DWORD WINAPI rtc_worker_entry(LPVOID argument) {
         bool fired = rtc_sync_locked(device);
         if (fired) {
             InterruptController_t *controller = device->interrupt_controller;
-            LeaveCriticalSection(&device->lock);
+            host_mutex_unlock(&device->lock);
             if (controller != NULL) {
                 intc_raise(controller, INTC_LINE_RTC);
             }
-            EnterCriticalSection(&device->lock);
+            host_mutex_lock(&device->lock);
             continue;
         }
-        DWORD timeout = rtc_next_timeout_ms_locked(device);
+        uint32_t timeout = rtc_next_timeout_ms_locked(device);
         if (timeout == 0) {
             continue;
         }
-        SleepConditionVariableCS(&device->condition, &device->lock, timeout);
+        if (timeout == RTC_TIMEOUT_INFINITE) {
+            host_cond_wait(&device->condition, &device->lock);
+        } else {
+            host_cond_wait_ms(&device->condition, &device->lock, timeout);
+        }
     }
-    LeaveCriticalSection(&device->lock);
+    host_mutex_unlock(&device->lock);
     return 0;
 }
 
@@ -307,8 +324,13 @@ bool rtc_device_init(RtcDevice_t *device) {
         return false;
     }
     memset(device, 0, sizeof(*device));
-    InitializeCriticalSection(&device->lock);
-    InitializeConditionVariable(&device->condition);
+    if (!host_mutex_init(&device->lock)) {
+        return false;
+    }
+    if (!host_cond_init(&device->condition)) {
+        host_mutex_destroy(&device->lock);
+        return false;
+    }
     device->counter = rtc_host_counter;
     device->frequency = rtc_host_frequency;
     device->time_context = NULL;
@@ -324,9 +346,9 @@ bool rtc_device_init(RtcDevice_t *device) {
     device->interrupt_mask = 0;
     device->interrupt_controller = NULL;
     device->stop = false;
-    device->worker_thread = CreateThread(NULL, 0, rtc_worker_entry, device, 0, NULL);
-    if (device->worker_thread == NULL) {
-        DeleteCriticalSection(&device->lock);
+    if (!host_thread_create(&device->worker_thread, rtc_worker_entry, device)) {
+        host_cond_destroy(&device->condition);
+        host_mutex_destroy(&device->lock);
         return false;
     }
     return true;
@@ -336,35 +358,32 @@ void rtc_device_destroy(RtcDevice_t *device) {
     if (device == NULL) {
         return;
     }
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     device->stop = true;
-    WakeConditionVariable(&device->condition);
-    LeaveCriticalSection(&device->lock);
-    if (device->worker_thread != NULL) {
-        WaitForSingleObject(device->worker_thread, INFINITE);
-        CloseHandle(device->worker_thread);
-        device->worker_thread = NULL;
-    }
-    DeleteCriticalSection(&device->lock);
+    host_cond_signal(&device->condition);
+    host_mutex_unlock(&device->lock);
+    host_thread_join(&device->worker_thread);
+    host_cond_destroy(&device->condition);
+    host_mutex_destroy(&device->lock);
 }
 
 void rtc_device_attach_interrupt_controller(RtcDevice_t *device, InterruptController_t *controller) {
     if (device == NULL) {
         return;
     }
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     device->interrupt_controller = controller;
-    LeaveCriticalSection(&device->lock);
+    host_mutex_unlock(&device->lock);
 }
 
 void rtc_device_step(RtcDevice_t *device) {
     if (device == NULL) {
         return;
     }
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     bool fired = rtc_sync_locked(device);
     InterruptController_t *controller = rtc_take_irq_target_locked(device, fired);
-    LeaveCriticalSection(&device->lock);
+    host_mutex_unlock(&device->lock);
     if (controller != NULL) {
         intc_raise(controller, INTC_LINE_RTC);
     }
@@ -379,7 +398,7 @@ void rtc_device_set_time_source(
     if (device == NULL || counter == NULL || frequency == NULL) {
         return;
     }
-    EnterCriticalSection(&device->lock);
+    host_mutex_lock(&device->lock);
     bool fired = rtc_sync_locked(device);
     uint64_t seconds = 0;
     uint64_t fraction = 0;
@@ -392,9 +411,9 @@ void rtc_device_set_time_source(
     device->anchor_counter = counter(context);
     device->last_seconds = seconds;
     device->in_match = seconds == device->match_value;
-    WakeConditionVariable(&device->condition);
+    host_cond_signal(&device->condition);
     InterruptController_t *controller = rtc_take_irq_target_locked(device, fired);
-    LeaveCriticalSection(&device->lock);
+    host_mutex_unlock(&device->lock);
     if (controller != NULL) {
         intc_raise(controller, INTC_LINE_RTC);
     }

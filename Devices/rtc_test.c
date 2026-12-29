@@ -1,8 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./rtc.h"
 #include "./mmio.h"
 
 #include <stdio.h>
 #include <string.h>
+#include "../Image/host_platform.h"
 
 static int failures = 0;
 
@@ -290,7 +293,7 @@ int main(void) {
             alarm_fired = true;
             break;
         }
-        Sleep(10);
+        host_sleep_ms(10);
     }
     test_check(
         alarm_fired

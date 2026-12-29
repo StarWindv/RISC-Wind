@@ -1,10 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #ifndef CPU_H
 #define CPU_H
 
 
 #include <stdint.h>
 #include <stdbool.h>
-#include <windows.h>
 
 #include "./opcode.h"
 #include "./register.h"
@@ -23,6 +24,20 @@ typedef struct CPU CPU_t;
 #define CPU_PAGE_CACHE_ENTRIES 256U
 #define CPU_PERM_CACHE_ENTRIES 64U
 #define CPU_PAGE_KEY_INVALID UINT64_MAX
+#define CPU_DECODED_PAGE_ENTRIES 512U
+#define CPU_DECODED_CACHE_SLOTS 8U
+
+#define DECODED_OP_MASK         0x001FU
+#define DECODED_OP_VALID        0x0020U
+
+#define DECODED_FLAG_IMM_VALID  0x0040U
+#define DECODED_FLAG_IMM_S2     0x0080U
+#define DECODED_FLAG_JUMP_VALID 0x0100U
+#define DECODED_FLAG_JUMP_REG   0x0200U
+#define DECODED_FLAG_JUMP_BACK  0x0400U
+#define DECODED_FLAG_ALU_REG    0x0800U
+#define DECODED_FLAG_ALU_IMM_S1 0x1000U
+#define DECODED_FLAG_USES_NIP   0x2000U
 
 typedef struct CPUPageCacheEntry {
     uint64_t key;
@@ -40,6 +55,21 @@ typedef struct CPUPermCacheEntry {
     uint8_t user_allow_mask;
     uint8_t user_deny_mask;
 } CPUPermCacheEntry_t;
+
+typedef struct DecodedInst {
+    uint64_t raw_word;
+    uint32_t imm_val;
+    uint16_t op_flags;
+    uint8_t regs_pair; // bits 0..3 = s1, bits 4..7 = s2
+    uint8_t rd_tag;    // bits 0..3 = rd, bits 4..7 = imm_tag
+} DecodedInst_t;
+
+typedef struct CPUDecodedPage {
+    uint64_t page_number;
+    uint32_t perm_version;
+    uint8_t *host;
+    DecodedInst_t *entries;
+} CPUDecodedPage_t;
 
 typedef bool (*CPUDiskSubmitFunction)(
     void *context,
@@ -71,6 +101,7 @@ struct CPU {
     MMU_t    mmu;
     CPUPageCacheEntry_t page_cache[CPU_PAGE_CACHE_ENTRIES];
     CPUPermCacheEntry_t perm_cache[CPU_PERM_CACHE_ENTRIES];
+    CPUDecodedPage_t decoded_cache[CPU_DECODED_CACHE_SLOTS];
     bool     is_halt;
     bool     is_waiting;
     bool     is_fault;

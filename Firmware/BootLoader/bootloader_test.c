@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "../../Assembler/assembler.h"
 #include "../../CPU/boot.h"
 #include "../../CPU/cpu.h"
@@ -8,6 +10,7 @@
 #include "../../Devices/terminal.h"
 #include "../../Image/image_format.h"
 #include "../../SSD/ssd.h"
+#include "../../Image/host_platform.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -181,7 +184,7 @@ static bool wait_status(CPU_t *cpu, uint64_t address, uint64_t expected) {
         if (status != SSD_COMPLETION_PENDING) {
             return status == expected;
         }
-        Sleep(1);
+        host_sleep_ms(1);
     }
     return false;
 }

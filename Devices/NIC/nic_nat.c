@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./nic_nat_internal.h"
 
 #include <stdarg.h>
@@ -8,7 +10,7 @@
 #define NAT_TIMEOUT_INFINITE UINT64_MAX
 
 static bool nat_is_stopping(const NatContext_t *context) {
-    return InterlockedCompareExchange((volatile LONG *)&context->stopping, 0, 0) != 0;
+    return host_atomic_load_i32(&context->stopping) != 0;
 }
 
 static void nat_signal_wake(NatContext_t *context) {
@@ -21,7 +23,7 @@ static void nat_signal_wake(NatContext_t *context) {
         1,
         0,
         (const struct sockaddr *)&context->wake_address,
-        (int)sizeof(context->wake_address)
+        (host_socklen_t)sizeof(context->wake_address)
     );
 }
 
@@ -34,9 +36,9 @@ static bool nat_transmit(void *context, const uint8_t *frame, size_t length) {
     if (frame == NULL || length == 0 || length > NAT_TX_FRAME_CAPACITY) {
         return false;
     }
-    EnterCriticalSection(&nat->queue_lock);
+    host_mutex_lock(&nat->queue_lock);
     if (nat_is_stopping(nat) || nat->tx_count >= NAT_TX_QUEUE_CAPACITY) {
-        LeaveCriticalSection(&nat->queue_lock);
+        host_mutex_unlock(&nat->queue_lock);
         return false;
     }
     memcpy(nat->tx_frames[nat->tx_tail], frame, length);
@@ -44,7 +46,7 @@ static bool nat_transmit(void *context, const uint8_t *frame, size_t length) {
     nat->tx_tail = (nat->tx_tail + 1U) % NAT_TX_QUEUE_CAPACITY;
     nat->tx_count++;
     nat_signal_wake(nat);
-    LeaveCriticalSection(&nat->queue_lock);
+    host_mutex_unlock(&nat->queue_lock);
     return true;
 }
 
@@ -53,13 +55,9 @@ static void nat_destroy(void *context) {
     if (nat == NULL) {
         return;
     }
-    InterlockedExchange((volatile LONG *)&nat->stopping, 1);
+    host_atomic_store_i32(&nat->stopping, 1);
     nat_signal_wake(nat);
-    if (nat->worker_thread != NULL) {
-        WaitForSingleObject(nat->worker_thread, INFINITE);
-        CloseHandle(nat->worker_thread);
-        nat->worker_thread = NULL;
-    }
+    host_thread_join(&nat->worker_thread);
     nat_icmp_worker_shutdown(nat);
     nat_close_all_tcp(nat);
     nat_close_all_udp(nat);
@@ -71,8 +69,8 @@ static void nat_destroy(void *context) {
         closesocket(nat->wake_sender);
         nat->wake_sender = INVALID_SOCKET;
     }
-    DeleteCriticalSection(&nat->queue_lock);
-    WSACleanup();
+    host_mutex_destroy(&nat->queue_lock);
+    host_net_cleanup();
     free(nat);
 }
 
@@ -335,25 +333,41 @@ void nat_handle_dhcp(NatContext_t *context, const struct NatIpv4View *ip, const 
     );
 }
 
+static void nat_track_max_fd(SOCKET sock, int *max_fd) {
+#ifndef _WIN32
+    if (sock != INVALID_SOCKET && (int)sock > *max_fd) {
+        *max_fd = (int)sock;
+    }
+#else
+    (void)sock;
+    (void)max_fd;
+#endif
+}
+
 static void nat_drain_tx_queue(NatContext_t *context) {
     uint8_t frame[NAT_TX_FRAME_CAPACITY];
     for (;;) {
         size_t length = 0;
-        EnterCriticalSection(&context->queue_lock);
+        host_mutex_lock(&context->queue_lock);
         if (context->tx_count == 0 || nat_is_stopping(context)) {
-            LeaveCriticalSection(&context->queue_lock);
+            host_mutex_unlock(&context->queue_lock);
             break;
         }
         length = context->tx_lengths[context->tx_head];
         memcpy(frame, context->tx_frames[context->tx_head], length);
         context->tx_head = (context->tx_head + 1U) % NAT_TX_QUEUE_CAPACITY;
         context->tx_count--;
-        LeaveCriticalSection(&context->queue_lock);
+        host_mutex_unlock(&context->queue_lock);
         nat_handle_guest_frame(context, frame, length);
     }
 }
 
-static DWORD WINAPI nat_worker_thread(LPVOID argument) {
+#ifdef _WIN32
+static DWORD WINAPI nat_worker_thread(LPVOID argument)
+#else
+static void *nat_worker_thread(void *argument)
+#endif
+{
     NatContext_t *context = (NatContext_t *)argument;
     while (!nat_is_stopping(context)) {
         nat_drain_tx_queue(context);
@@ -379,19 +393,34 @@ static DWORD WINAPI nat_worker_thread(LPVOID argument) {
         FD_ZERO(&read_set);
         FD_ZERO(&write_set);
         FD_ZERO(&except_set);
+        int max_fd = 0;
         FD_SET(context->wake_receiver, &read_set);
+        nat_track_max_fd(context->wake_receiver, &max_fd);
         for (size_t index = 0; index < NAT_MAX_UDP_LISTENERS; index++) {
             if (context->udp_listeners[index].used) {
                 FD_SET(context->udp_listeners[index].socket, &read_set);
+                nat_track_max_fd(context->udp_listeners[index].socket, &max_fd);
             }
         }
         for (size_t index = 0; index < NAT_MAX_UDP_FLOWS; index++) {
             NatUdpFlow_t *flow = &context->udp_flows[index];
             if (flow->used && !flow->shared_listener) {
                 FD_SET(flow->socket, &read_set);
+                nat_track_max_fd(flow->socket, &max_fd);
             }
         }
         nat_add_tcp_select_sets(context, &read_set, &write_set, &except_set);
+        for (size_t index = 0; index < NAT_MAX_TCP_LISTENERS; index++) {
+            if (context->tcp_listeners[index].used) {
+                nat_track_max_fd(context->tcp_listeners[index].socket, &max_fd);
+            }
+        }
+        for (size_t index = 0; index < NAT_MAX_TCP_FLOWS; index++) {
+            NatTcpFlow_t *flow = &context->tcp_flows[index];
+            if (flow->used && flow->host_socket != INVALID_SOCKET) {
+                nat_track_max_fd(flow->host_socket, &max_fd);
+            }
+        }
         struct timeval time_value;
         struct timeval *timeout_pointer = NULL;
         if (timeout != NAT_TIMEOUT_INFINITE) {
@@ -403,12 +432,12 @@ static DWORD WINAPI nat_worker_thread(LPVOID argument) {
             time_value.tv_usec = (long)((milliseconds % 1000U) * 1000U);
             timeout_pointer = &time_value;
         }
-        int ready = select(0, &read_set, &write_set, &except_set, timeout_pointer);
+        int ready = host_net_select(max_fd + 1, &read_set, &write_set, &except_set, timeout_pointer);
         if (ready == SOCKET_ERROR) {
             if (nat_is_stopping(context)) {
                 break;
             }
-            Sleep(1);
+            host_sleep_ms(1);
             continue;
         }
         if (ready > 0) {
@@ -435,9 +464,9 @@ static void nat_cleanup_partial(NatContext_t *context, bool icmp_initialized, bo
         closesocket(context->wake_sender);
     }
     if (queue_initialized) {
-        DeleteCriticalSection(&context->queue_lock);
+        host_mutex_destroy(&context->queue_lock);
     }
-    WSACleanup();
+    host_net_cleanup();
     free(context);
 }
 
@@ -501,15 +530,13 @@ bool nic_backend_nat_init_with_error(
         nat_set_error(error, error_size, "invalid NAT configuration");
         return false;
     }
-    WSADATA data;
-    int startup_error = WSAStartup(MAKEWORD(2, 2), &data);
-    if (startup_error != 0) {
-        nat_set_error(error, error_size, "WSAStartup failed (WSA %d)", startup_error);
+    if (!host_net_startup()) {
+        nat_set_error(error, error_size, "socket initialization failed");
         return false;
     }
     NatContext_t *context = (NatContext_t *)calloc(1, sizeof(*context));
     if (context == NULL) {
-        WSACleanup();
+        host_net_cleanup();
         nat_set_error(error, error_size, "out of memory");
         return false;
     }
@@ -526,7 +553,12 @@ bool nic_backend_nat_init_with_error(
     context->wake_receiver = INVALID_SOCKET;
     context->wake_sender = INVALID_SOCKET;
     bool dns_fallback = nat_resolve_upstream_dns(context);
-    InitializeCriticalSection(&context->queue_lock);
+    if (!host_mutex_init(&context->queue_lock)) {
+        host_net_cleanup();
+        free(context);
+        nat_set_error(error, error_size, "cannot initialize queue lock");
+        return false;
+    }
     bool queue_initialized = true;
     bool icmp_initialized = false;
     for (size_t index = 0; index < NAT_MAX_UDP_FLOWS; index++) {
@@ -539,29 +571,29 @@ bool nic_backend_nat_init_with_error(
     context->wake_receiver = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     context->wake_sender = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (context->wake_receiver == INVALID_SOCKET || context->wake_sender == INVALID_SOCKET) {
-        int code = WSAGetLastError();
+        int code = host_net_last_error();
         nat_cleanup_partial(context, false, queue_initialized);
-        nat_set_error(error, error_size, "cannot create wake sockets (WSA %d)", code);
+        nat_set_error(error, error_size, "cannot create wake sockets (err %d)", code);
         return false;
     }
     struct sockaddr_in local = nat_sockaddr(0x7F000001U, 0);
-    if (bind(context->wake_receiver, (const struct sockaddr *)&local, sizeof(local)) != 0) {
-        int code = WSAGetLastError();
+    if (bind(context->wake_receiver, (const struct sockaddr *)&local, (host_socklen_t)sizeof(local)) != 0) {
+        int code = host_net_last_error();
         nat_cleanup_partial(context, false, queue_initialized);
-        nat_set_error(error, error_size, "cannot bind wake socket (WSA %d)", code);
+        nat_set_error(error, error_size, "cannot bind wake socket (err %d)", code);
         return false;
     }
     if (!nat_set_nonblocking(context->wake_receiver) || !nat_set_nonblocking(context->wake_sender)) {
-        int code = WSAGetLastError();
+        int code = host_net_last_error();
         nat_cleanup_partial(context, false, queue_initialized);
-        nat_set_error(error, error_size, "cannot configure wake sockets (WSA %d)", code);
+        nat_set_error(error, error_size, "cannot configure wake sockets (err %d)", code);
         return false;
     }
-    int local_length = (int)sizeof(local);
+    host_socklen_t local_length = (host_socklen_t)sizeof(local);
     if (getsockname(context->wake_receiver, (struct sockaddr *)&local, &local_length) != 0) {
-        int code = WSAGetLastError();
+        int code = host_net_last_error();
         nat_cleanup_partial(context, false, queue_initialized);
-        nat_set_error(error, error_size, "cannot query wake socket (WSA %d)", code);
+        nat_set_error(error, error_size, "cannot query wake socket (err %d)", code);
         return false;
     }
     context->wake_port = nat_sockaddr_port(&local);
@@ -595,8 +627,7 @@ bool nic_backend_nat_init_with_error(
         return false;
     }
     icmp_initialized = true;
-    context->worker_thread = CreateThread(NULL, 0, nat_worker_thread, context, 0, NULL);
-    if (context->worker_thread == NULL) {
+    if (!host_thread_create(&context->worker_thread, nat_worker_thread, context)) {
         nat_cleanup_partial(context, icmp_initialized, queue_initialized);
         nat_set_error(error, error_size, "cannot start NAT worker thread");
         return false;

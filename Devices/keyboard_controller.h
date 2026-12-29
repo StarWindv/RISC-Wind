@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #ifndef KEYBOARD_CONTROLLER_H
 #define KEYBOARD_CONTROLLER_H
 
@@ -9,6 +11,7 @@
 #include "./interrupt_controller.h"
 #include "./host_keyboard.h"
 #include "../CPU/cpu.h"
+#include "../Image/host_platform.h"
 
 #define KEYBOARD_MMIO_REGISTER_DATA 0x00ULL
 #define KEYBOARD_MMIO_REGISTER_STATUS 0x08ULL

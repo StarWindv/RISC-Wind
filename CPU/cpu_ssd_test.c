@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./cpu.h"
 #include "../SSD/ssd.h"
 
@@ -77,12 +79,12 @@ struct DiskBridge {
 };
 
 struct CompletionCounter {
-    volatile LONG count;
+    volatile host_atomic_i32_t count;
 };
 
 static void test_completion_callback(void *context) {
     struct CompletionCounter *counter = (struct CompletionCounter *)context;
-    InterlockedIncrement(&counter->count);
+    host_atomic_inc_i32(&counter->count);
 }
 
 static bool bridge_submit_disk(
@@ -109,7 +111,7 @@ static bool wait_for_completion(CPU_t *cpu, uint64_t status_address, uint64_t ex
         if (status != SSD_COMPLETION_PENDING) {
             return status == expected;
         }
-        Sleep(1);
+        host_sleep_ms(1);
     }
     return false;
 }
@@ -205,7 +207,7 @@ int main(int argc, char **argv) {
     bool read_ok = cpu_memory_read(cpu, TEST_DESTINATION_ADDRESS, readback, SSD_BLOCK_SIZE);
     test_check(read_ok && memcmp(pattern, readback, SSD_BLOCK_SIZE) == 0, "SSD data copied into CPU memory matches");
     test_check(
-        InterlockedCompareExchange(&completion_counter.count, 0, 0) >= 1,
+        host_atomic_load_i32(&completion_counter.count) >= 1,
         "SSD completion callback runs after task completes"
     );
 

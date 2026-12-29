@@ -1,9 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #ifndef CLOCK_H
 #define CLOCK_H
 
 #include <stdint.h>
 #include <stdbool.h>
-#include <windows.h>
+#include "../Image/host_platform.h"
 #include "./mmio.h"
 #include "./interrupt_controller.h"
 
@@ -26,9 +28,9 @@ struct ClockDevice {
     uint64_t timer_compare;
     bool timer_armed;
     InterruptController_t *interrupt_controller;
-    CRITICAL_SECTION lock;
-    HANDLE stop_event;
-    HANDLE worker_thread;
+    host_mutex_t lock;
+    host_event_t stop_event;
+    host_thread_t worker_thread;
 };
 typedef struct ClockDevice ClockDevice_t;
 

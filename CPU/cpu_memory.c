@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #include "./cpu_memory.h"
 #include "./cpu_system.h"
 
@@ -297,10 +299,23 @@ CPU_NOINLINE_EXTERN bool cpu_fetch_u64_slow(CPU_t *cpu, uint64_t address, uint64
     }
     if (CPU_LIKELY(aligned)) {
         if (CPU_LIKELY(page != NULL)) {
-            *value = __atomic_load_n(
-                (const uint64_t *)(const void *)(page + (address & MMU_PAGE_MASK)),
-                __ATOMIC_ACQUIRE
-            );
+            uint64_t v;
+            memcpy(&v, page + (address & MMU_PAGE_MASK), sizeof(v));
+            *value = v;
+            if (!cpu_is_user_mode(cpu)) {
+                uint64_t page_number = address >> MMU_PAGE_SHIFT;
+                if (!cpu_page_overlaps_mmio(cpu, page_number)) {
+                    CPUPageCacheEntry_t *entry = cpu_page_cache_slot(cpu, page_number);
+                    if (entry->key == page_number + 1ULL
+                            && entry->host == page
+                            && entry->perm_version == mmu->region_version
+                            && (entry->allow_mask & MMU_PERM_EXECUTE) != 0) {
+                        cpu->exec_page_key = page_number;
+                        cpu->exec_page_host = page;
+                        cpu->exec_page_version = mmu->region_version;
+                    }
+                }
+            }
         } else {
             *value = 0;
         }
@@ -361,10 +376,9 @@ CPU_NOINLINE_EXTERN bool cpu_read_u64_slow(CPU_t *cpu, uint64_t address, uint64_
     }
     if (CPU_LIKELY(aligned)) {
         if (CPU_LIKELY(page != NULL)) {
-            *value = __atomic_load_n(
-                (const uint64_t *)(const void *)(page + (address & MMU_PAGE_MASK)),
-                __ATOMIC_ACQUIRE
-            );
+            uint64_t v;
+            memcpy(&v, page + (address & MMU_PAGE_MASK), sizeof(v));
+            *value = v;
         } else {
             *value = 0;
         }
@@ -426,11 +440,7 @@ CPU_NOINLINE_EXTERN bool cpu_write_u64_slow(CPU_t *cpu, uint64_t address, uint64
             cpu_raise_exception(cpu, CPU_VECTOR_MEMORY_ACCESS, address);
             return false;
         }
-        __atomic_store_n(
-            (uint64_t *)(void *)(page + (address & MMU_PAGE_MASK)),
-            value,
-            __ATOMIC_RELEASE
-        );
+        memcpy(page + (address & MMU_PAGE_MASK), &value, sizeof(value));
         return true;
     }
     if (CPU_UNLIKELY(!write_64(mmu, address, value))) {

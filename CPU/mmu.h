@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified for POSIX/macOS host support (2026); see NOTICE.
 #ifndef MMU_H
 #define MMU_H
 
@@ -6,7 +8,7 @@
 #include <stdlib.h>
 #include <stddef.h>
 #include <string.h>
-#include <windows.h>
+#include "../Image/host_platform.h"
 
 #include "./constant.h"
 
@@ -53,7 +55,7 @@ struct MMU {
     uint64_t size;
     MMUPageTable_t *pages;
     size_t page_count;
-    CRITICAL_SECTION page_lock;
+    host_mutex_t page_lock;
     bool lock_initialized;
     MMURegion_t regions[MMU_MAX_REGIONS];
     size_t region_count;
